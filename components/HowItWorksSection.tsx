@@ -97,13 +97,6 @@ export function HowItWorksSection() {
             className="absolute inset-0 h-full w-full object-cover object-center"
           />
           <div className="absolute inset-0 bg-gradient-to-b from-[#1e1714]/82 via-[#1e1714]/35 to-[#14100e]/88" />
-          <div
-            className="pointer-events-none absolute inset-0 opacity-[0.09]"
-            style={{
-              backgroundImage:
-                'repeating-linear-gradient(135deg, rgba(255,244,232,0.5) 0px, rgba(255,244,232,0.5) 1px, transparent 1px, transparent 12px)',
-            }}
-          />
 
           <div className="relative z-10">
             <div className="inline-flex items-center gap-2 rounded-full border border-white/25 bg-white/15 px-3 py-1 text-[11px] font-semibold text-[#f3e3d6] backdrop-blur-md">
@@ -112,29 +105,21 @@ export function HowItWorksSection() {
             </div>
 
             <h3 className="mt-4 text-[1.55rem] font-semibold leading-[1.15] tracking-[-0.03em] text-white">
-              Send a SOL or USDC Relic offline
+              Send SOL or USDC offline
             </h3>
           </div>
 
-          <div className="relative z-10 mt-6 rounded-[20px] border border-white/25 bg-[#1a1310]/70 p-4 backdrop-blur-xl">
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <span className="font-mono-code text-[12px] font-semibold text-[#f3e3d6]">
-                  @friend
-                </span>
-                <UsernameVerifiedTick className="h-4 w-4" />
-              </div>
-              <span className="rounded-full bg-[#eed8b8] px-2.5 py-0.5 text-[10px] font-bold text-[#472d1f]">
-                Relic#4829
+          <div className="relative z-10 mt-6 flex items-center justify-between gap-3 rounded-[20px] border border-white/20 bg-[#1a1310]/70 px-4 py-3.5 backdrop-blur-xl">
+            <div className="flex items-center gap-2">
+              <span className="font-mono-code text-[13px] font-semibold text-[#f3e3d6]">
+                @friend
               </span>
+              <UsernameVerifiedTick className="h-4 w-4" />
             </div>
 
-            <div className="mt-3 flex items-end justify-between">
-              <div className="inline-flex items-center gap-1.5 text-[24px] font-bold leading-none tabular-nums text-white">
-                <UsdcSymbol className="h-5 w-5 text-[#e8d5c2]" />
-                <span>25.00</span>
-              </div>
-              <span className="text-[11px] font-medium text-white/75">Signed locally</span>
+            <div className="inline-flex items-center gap-1.5 text-[22px] font-bold leading-none tabular-nums text-white">
+              <UsdcSymbol className="h-5 w-5 text-[#e8d5c2]" />
+              <span>25.00</span>
             </div>
           </div>
         </article>
