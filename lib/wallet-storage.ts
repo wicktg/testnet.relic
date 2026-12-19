@@ -370,6 +370,7 @@ export async function saveAndRegisterUsername(
   try {
     const res = await fetch('/api/network', {
       method: 'POST',
+      cache: 'no-store',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ action: 'register', username: clean, address }),
     });
@@ -396,7 +397,9 @@ export async function lookupRecipientUsername(
   const localHit = localDir[clean];
 
   try {
-    const res = await fetch(`/api/network?type=directory&q=${encodeURIComponent(clean)}`);
+    const res = await fetch(`/api/network?type=directory&q=${encodeURIComponent(clean)}`, {
+      cache: 'no-store',
+    });
     if (res.ok) {
       const data = (await res.json()) as {
         found?: boolean;
@@ -439,6 +442,7 @@ export async function flushRelicOutbox(): Promise<void> {
     try {
       const res = await fetch('/api/network', {
         method: 'POST',
+        cache: 'no-store',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           action: 'send-relic',
@@ -475,7 +479,9 @@ export async function syncIncomingRelicsFromServer(
 }> {
   const local = getInbox();
   try {
-    const res = await fetch(`/api/network?type=sync&address=${encodeURIComponent(myAddress)}`);
+    const res = await fetch(`/api/network?type=sync&address=${encodeURIComponent(myAddress)}`, {
+      cache: 'no-store',
+    });
     if (!res.ok) return { inbox: local, newlyArrived: [] };
     const data = (await res.json()) as {
       incoming?: Array<{
@@ -502,6 +508,7 @@ export async function syncIncomingRelicsFromServer(
       if (s.status !== 'claimed' && exp > nowSec && !remoteOutgoingSet.has(id)) {
         void fetch('/api/network', {
           method: 'POST',
+          cache: 'no-store',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             action: 'send-relic',

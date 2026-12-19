@@ -97,7 +97,9 @@ export function WalletOnboardingWizard({ onWalletReady, onError }: WalletOnboard
     }
     const clean = normalizeUsername(createUsername);
     try {
-      const res = await fetch(`/api/network?type=directory&q=${encodeURIComponent(clean)}`);
+      const res = await fetch(`/api/network?type=directory&q=${encodeURIComponent(clean)}`, {
+        cache: 'no-store',
+      });
       if (res.ok) {
         const data = (await res.json()) as { found?: boolean };
         if (data.found) {

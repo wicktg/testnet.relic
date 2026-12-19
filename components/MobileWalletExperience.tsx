@@ -985,8 +985,8 @@ export function MobileWalletExperience() {
             </p>
 
             <div className="my-5 rounded-[16px] border border-[#e6ded4] bg-[#faf8f5] p-4 text-center">
-              <div className="mx-auto mb-2.5 flex h-11 w-11 items-center justify-center rounded-[12px] bg-gradient-to-b from-[#6e4b37] to-[#472d1f] p-2 shadow-xs">
-                <RelicLogo className="h-full w-full brightness-150" />
+              <div className="mx-auto mb-2.5 flex h-11 w-11 items-center justify-center">
+                <RelicLogo className="h-10 w-10" />
               </div>
               <div className="break-all font-mono-code text-[11.5px] text-[#52463e]">
                 {mobileUrl}
@@ -1035,9 +1035,9 @@ export function MobileWalletExperience() {
                   >
                     <ChevronLeft className="h-4 w-4" />
                   </Link>
-                  <span className="text-[13.5px] font-semibold text-[#52463e]">Relic Wallet</span>
-                  <div className="flex h-9 w-9 items-center justify-center rounded-[11px] bg-gradient-to-b from-[#6e4b37] to-[#472d1f] p-1.5 shadow-sm">
-                    <RelicLogo className="h-full w-full brightness-150" />
+                  <span className="text-[13.5px] font-semibold text-[#52463e]">Welcome</span>
+                  <div className="flex h-9 w-9 items-center justify-center">
+                    <RelicLogo className="h-8 w-8" />
                   </div>
                 </header>
                 <WalletOnboardingWizard onWalletReady={handleWalletReady} onError={showError} />
@@ -1047,12 +1047,13 @@ export function MobileWalletExperience() {
               <div className="flex flex-1 flex-col justify-between overflow-y-auto px-5 py-6">
                 <div>
                   <header className="flex h-11 shrink-0 items-center justify-between">
-                    <div className="text-[14.5px] font-bold tracking-tight text-[#14100e]">
-                      Relic Wallet
+                    <div className="flex h-9 w-9 items-center justify-start">
+                      <RelicLogo className="h-8 w-8" />
                     </div>
-                    <div className="flex h-9 w-9 items-center justify-center rounded-[11px] bg-gradient-to-b from-[#6e4b37] to-[#472d1f] p-1.5 shadow-sm">
-                      <RelicLogo className="h-full w-full brightness-150" />
+                    <div className="text-[13.5px] font-semibold text-[#14100e]">
+                      Welcome
                     </div>
+                    <div className="h-9 w-9" />
                   </header>
 
                   <div className="mt-10 text-center">
@@ -1107,18 +1108,24 @@ export function MobileWalletExperience() {
                 {/* ==================== SCREEN 1: HOME ==================== */}
                 {screen === 'home' && (
                   <div className="flex-1 overflow-y-auto overscroll-contain px-4 pb-[max(1.5rem,env(safe-area-inset-bottom))] pt-4">
-                    {/* Top Bar: Greeting + Custom Settings + Custom Bell + Relic Stone Logo */}
+                    {/* Top Bar: Extreme-Left Raw Logo + Centered Welcome + Right Settings & Bell */}
                     <header className="flex h-11 shrink-0 items-center justify-between">
-                      <div>
-                        <div className="text-[11px] font-medium text-[#7c6a5e]">
-                          @{username}
-                        </div>
-                        <div className="text-[14.5px] font-bold tracking-tight text-[#14100e]">
-                          Relic Wallet
-                        </div>
+                      <Link
+                        href="/"
+                        aria-label="Relic home"
+                        className="flex h-9 w-9 shrink-0 items-center justify-start"
+                      >
+                        <RelicLogo className="h-8 w-8" />
+                      </Link>
+
+                      <div className="min-w-0 flex-1 px-2 text-center">
+                        <span className="block truncate text-[13.5px] font-medium text-[#6b5e54]">
+                          Welcome{' '}
+                          <span className="font-bold text-[#14100e]">{username}</span>
+                        </span>
                       </div>
 
-                      <div className="flex items-center gap-2">
+                      <div className="flex shrink-0 items-center gap-2">
                         <button
                           id="btn-open-settings"
                           type="button"
@@ -1141,14 +1148,6 @@ export function MobileWalletExperience() {
                             <span className="absolute right-2 top-2 h-1.5 w-1.5 rounded-full bg-[#7a543e]" />
                           )}
                         </button>
-
-                        <Link
-                          href="/"
-                          aria-label="Relic home"
-                          className="flex h-9 w-9 items-center justify-center rounded-[11px] bg-gradient-to-b from-[#6e4b37] to-[#472d1f] p-1.5 shadow-sm"
-                        >
-                          <RelicLogo className="h-full w-full brightness-150" />
-                        </Link>
                       </div>
                     </header>
 
@@ -1274,6 +1273,7 @@ export function MobileWalletExperience() {
                           setCrackStage(0);
                           setRevealedAmountText(null);
                           setScreen('relics');
+                          void refreshLiveState();
                         }}
                         className="relative flex flex-col items-center justify-center gap-1.5 rounded-[20px] border border-white/85 bg-white/75 py-3 text-[12px] font-semibold text-[#14100e] shadow-xs backdrop-blur-md transition active:scale-[0.98]"
                       >
@@ -1368,8 +1368,8 @@ export function MobileWalletExperience() {
                         <ChevronLeft className="h-4 w-4" />
                       </button>
                       <span className="text-[14px] font-semibold text-[#14100e]">Balance</span>
-                      <div className="flex h-9 w-9 items-center justify-center rounded-[11px] bg-gradient-to-b from-[#6e4b37] to-[#472d1f] p-1.5 shadow-sm">
-                        <RelicLogo className="h-full w-full brightness-150" />
+                      <div className="flex h-9 w-9 items-center justify-end">
+                        <RelicLogo className="h-8 w-8" />
                       </div>
                     </header>
 
@@ -1524,8 +1524,8 @@ export function MobileWalletExperience() {
                           <ChevronLeft className="h-4 w-4" />
                         </button>
                         <span className="text-[14px] font-semibold text-[#14100e]">Send</span>
-                        <div className="flex h-9 w-9 items-center justify-center rounded-[11px] bg-gradient-to-b from-[#6e4b37] to-[#472d1f] p-1.5 shadow-sm">
-                          <RelicLogo className="h-full w-full brightness-150" />
+                        <div className="flex h-9 w-9 items-center justify-end">
+                          <RelicLogo className="h-8 w-8" />
                         </div>
                       </header>
 
@@ -1681,8 +1681,8 @@ export function MobileWalletExperience() {
                           <ChevronLeft className="h-4 w-4" />
                         </button>
                         <span className="text-[14px] font-semibold text-[#14100e]">Offline Vault</span>
-                        <div className="flex h-9 w-9 items-center justify-center rounded-[11px] bg-gradient-to-b from-[#6e4b37] to-[#472d1f] p-1.5 shadow-sm">
-                          <RelicLogo className="h-full w-full brightness-150" />
+                        <div className="flex h-9 w-9 items-center justify-end">
+                          <RelicLogo className="h-8 w-8" />
                         </div>
                       </header>
 
@@ -1875,15 +1875,15 @@ export function MobileWalletExperience() {
                           <ChevronLeft className="h-4 w-4" />
                         </button>
                         <span className="text-[14px] font-semibold text-[#14100e]">Receive</span>
-                        <div className="flex h-9 w-9 items-center justify-center rounded-[11px] bg-gradient-to-b from-[#6e4b37] to-[#472d1f] p-1.5 shadow-sm">
-                          <RelicLogo className="h-full w-full brightness-150" />
+                        <div className="flex h-9 w-9 items-center justify-end">
+                          <RelicLogo className="h-8 w-8" />
                         </div>
                       </header>
 
                       <div className="mt-6 overflow-hidden rounded-[28px] border border-white/85 bg-white/80 shadow-[0_16px_38px_rgba(71,45,31,0.08)] backdrop-blur-xl">
                         <div className="flex items-center justify-between border-b border-[#ede5dc] bg-gradient-to-r from-[#f7efe6] via-[#fbf7f2] to-[#eef2f5] px-5 py-4">
                           <div className="flex items-center gap-2.5">
-                            <div className="flex h-9 w-9 items-center justify-center rounded-[12px] bg-gradient-to-b from-[#6e4b37] to-[#472d1f] p-2 text-white shadow-xs">
+                            <div className="flex h-9 w-9 items-center justify-center rounded-[12px] border border-white/90 bg-white/85 p-2 text-[#593a29] shadow-xs">
                               <EthSymbol className="h-full w-full" />
                             </div>
                             <div>
@@ -1968,8 +1968,8 @@ export function MobileWalletExperience() {
                           <ChevronLeft className="h-4 w-4" />
                         </button>
                         <span className="text-[14px] font-semibold text-[#14100e]">Relics</span>
-                        <div className="flex h-9 w-9 items-center justify-center rounded-[11px] bg-gradient-to-b from-[#6e4b37] to-[#472d1f] p-1.5 shadow-sm">
-                          <RelicLogo className="h-full w-full brightness-150" />
+                        <div className="flex h-9 w-9 items-center justify-end">
+                          <RelicLogo className="h-8 w-8" />
                         </div>
                       </header>
 
