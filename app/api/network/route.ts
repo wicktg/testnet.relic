@@ -1,0 +1,113 @@
+import { NextRequest, NextResponse } from 'next/server';
+import { isAddress } from 'viem';
+import {
+  cleanUsername,
+  getDirectoryByAddress,
+  getDirectoryUser,
+  getStorageBackendMode,
+  listDirectoryUsers,
+  listRelics,
+  markRelicClaimed,
+  saveRelayedRelic,
+  type RelayedRelic,
+  upsertDirectoryUser,
+} from '@/lib/server-store';
+
+export const dynamic = 'force-dynamic';
+export const runtime = 'nodejs';
+
+export async function GET(req: NextRequest) {
+  const type = req.nextUrl.searchParams.get('type') || 'health';
+
+  if (type === 'health') {
+    return NextResponse.json({
+      ok: true,
+      storageMode: getStorageBackendMode(),
+    });
+  }
+
+  if (type === 'directory') {
+    const q = cleanUsername(req.nextUrl.searchParams.get('q') || '');
+    const addr = req.nextUrl.searchParams.get('address') || '';
+    if (q) {
+      const found = await getDirectoryUser(q);
+      return NextResponse.json(
+        found ? { found: true, username: found.username, address: found.address } : { found: false, username: q }
+      );
+    }
+    if (addr && isAddress(addr)) {
+      const match = await getDirectoryByAddress(addr);
+      return NextResponse.json(
+        match ? { found: true, username: match.username, address: match.address } : { found: false }
+      );
+    }
+    const users = await listDirectoryUsers();
+    return NextResponse.json({ users });
+  }
+
+  if (type === 'sync') {
+    const addr = req.nextUrl.searchParams.get('address') || '';
+    if (!addr || !isAddress(addr)) {
+      return NextResponse.json({ error: 'Invalid address.' }, { status: 400 });
+    }
+    const [incoming, outgoing] = await Promise.all([
+      listRelics({ receiver: addr }),
+      listRelics({ sender: addr }),
+    ]);
+    return NextResponse.json({
+      incoming: incoming.relics,
+      outgoingIds: outgoing.relics.map((r) => r.id),
+      lastRelicNumber: Math.max(incoming.lastRelicNumber, outgoing.lastRelicNumber),
+      storageMode: getStorageBackendMode(),
+    });
+  }
+
+  const receiver = req.nextUrl.searchParams.get('receiver') || '';
+  const sender = req.nextUrl.searchParams.get('sender') || '';
+  const data = await listRelics({ receiver, sender });
+  return NextResponse.json({
+    ...data,
+    storageMode: getStorageBackendMode(),
+  });
+}
+
+export async function POST(req: NextRequest) {
+  try {
+    const body = (await req.json()) as Record<string, unknown>;
+    const action = String(body.action || '');
+
+    if (action === 'register' || ('username' in body && 'address' in body && !('payload' in body))) {
+      const res = await upsertDirectoryUser(String(body.username || ''), String(body.address || ''));
+      if (!res.ok) {
+        return NextResponse.json({ error: res.error }, { status: res.status });
+      }
+      return NextResponse.json({
+        ok: true,
+        username: res.username,
+        address: res.address,
+        storageMode: getStorageBackendMode(),
+      });
+    }
+
+    const res = await saveRelayedRelic(body as Partial<RelayedRelic>);
+    if (!res.ok) {
+      return NextResponse.json({ error: res.error }, { status: res.status });
+    }
+    return NextResponse.json({ ok: true, storageMode: getStorageBackendMode() });
+  } catch {
+    return NextResponse.json({ error: 'Invalid request body.' }, { status: 400 });
+  }
+}
+
+export async function PATCH(req: NextRequest) {
+  try {
+    const body = (await req.json()) as { id?: string; claimTx?: string };
+    if (!body.id) {
+      return NextResponse.json({ error: 'Missing Relic id.' }, { status: 400 });
+    }
+    await markRelicClaimed(body.id, body.claimTx);
+    return NextResponse.json({ ok: true });
+  } catch {
+    return NextResponse.json({ error: 'Update failed.' }, { status: 400 });
+  }
+}

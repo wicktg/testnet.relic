@@ -1,32 +1,36 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getAddress, isAddress } from 'viem';
-import { readServerStore, writeServerStore } from '@/lib/server-store';
+import { isAddress } from 'viem';
+import {
+  cleanUsername,
+  getDirectoryByAddress,
+  getDirectoryUser,
+  getStorageBackendMode,
+  listDirectoryUsers,
+  upsertDirectoryUser,
+} from '@/lib/server-store';
 
 export const dynamic = 'force-dynamic';
+export const runtime = 'nodejs';
 
-function cleanUsername(raw: string): string {
-  return String(raw || '')
-    .trim()
-    .replace(/^@+/, '')
-    .toLowerCase();
-}
-
-export function GET(req: NextRequest) {
+export async function GET(req: NextRequest) {
   const q = cleanUsername(req.nextUrl.searchParams.get('q') || '');
   const addr = req.nextUrl.searchParams.get('address') || '';
-  const store = readServerStore();
 
   if (q) {
-    const found = store.users[q];
+    const found = await getDirectoryUser(q);
     if (!found) {
-      return NextResponse.json({ found: false, username: q });
+      return NextResponse.json({ found: false, username: q, storageMode: getStorageBackendMode() });
     }
-    return NextResponse.json({ found: true, username: found.username, address: found.address });
+    return NextResponse.json({
+      found: true,
+      username: found.username,
+      address: found.address,
+      storageMode: getStorageBackendMode(),
+    });
   }
 
   if (addr && isAddress(addr)) {
-    const norm = getAddress(addr).toLowerCase();
-    const match = Object.values(store.users).find((u) => u.address.toLowerCase() === norm);
+    const match = await getDirectoryByAddress(addr);
     return NextResponse.json(
       match
         ? { found: true, username: match.username, address: match.address }
@@ -34,47 +38,23 @@ export function GET(req: NextRequest) {
     );
   }
 
-  return NextResponse.json({ users: Object.values(store.users) });
+  const users = await listDirectoryUsers();
+  return NextResponse.json({ users, storageMode: getStorageBackendMode() });
 }
 
 export async function POST(req: NextRequest) {
   try {
     const body = (await req.json()) as { username?: string; address?: string };
-    const username = cleanUsername(body.username || '');
-    const address = String(body.address || '').trim();
-
-    if (!/^[a-z0-9_]{3,18}$/.test(username)) {
-      return NextResponse.json(
-        { error: 'Username must be 3-18 letters, numbers, or underscores.' },
-        { status: 400 }
-      );
+    const res = await upsertDirectoryUser(String(body.username || ''), String(body.address || ''));
+    if (!res.ok) {
+      return NextResponse.json({ error: res.error }, { status: res.status });
     }
-    if (!isAddress(address)) {
-      return NextResponse.json({ error: 'Invalid wallet address.' }, { status: 400 });
-    }
-
-    const checksummed = getAddress(address);
-    const store = readServerStore();
-    const existing = store.users[username];
-    if (existing && existing.address.toLowerCase() !== checksummed.toLowerCase()) {
-      return NextResponse.json({ error: 'Username is already taken.' }, { status: 409 });
-    }
-
-    // Remove previous username owned by same address if changing/migrating
-    for (const [key, val] of Object.entries(store.users)) {
-      if (val.address.toLowerCase() === checksummed.toLowerCase() && key !== username) {
-        delete store.users[key];
-      }
-    }
-
-    store.users[username] = {
-      username,
-      address: checksummed,
-      updatedAt: Date.now(),
-    };
-    writeServerStore(store);
-
-    return NextResponse.json({ ok: true, username, address: checksummed });
+    return NextResponse.json({
+      ok: true,
+      username: res.username,
+      address: res.address,
+      storageMode: getStorageBackendMode(),
+    });
   } catch {
     return NextResponse.json({ error: 'Invalid request body.' }, { status: 400 });
   }

@@ -368,10 +368,10 @@ export async function saveAndRegisterUsername(
   }
 
   try {
-    const res = await fetch('/api/directory', {
+    const res = await fetch('/api/network', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ username: clean, address }),
+      body: JSON.stringify({ action: 'register', username: clean, address }),
     });
     if (res.status === 409) {
       return { ok: false, username: clean, error: 'Username is already taken.' };
@@ -396,7 +396,7 @@ export async function lookupRecipientUsername(
   const localHit = localDir[clean];
 
   try {
-    const res = await fetch(`/api/directory?q=${encodeURIComponent(clean)}`);
+    const res = await fetch(`/api/network?type=directory&q=${encodeURIComponent(clean)}`);
     if (res.ok) {
       const data = (await res.json()) as {
         found?: boolean;
@@ -437,10 +437,11 @@ export async function flushRelicOutbox(): Promise<void> {
   const remaining: SentEntry[] = [];
   for (const item of queue) {
     try {
-      const res = await fetch('/api/relics', {
+      const res = await fetch('/api/network', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
+          action: 'send-relic',
           id: item.id,
           relicName: item.relicName,
           relicNumber: item.relicNumber,
@@ -467,13 +468,17 @@ export async function flushRelicOutbox(): Promise<void> {
 
 export async function syncIncomingRelicsFromServer(
   myAddress: string
-): Promise<{ inbox: InboxEntry[]; newlyArrived: InboxEntry[] }> {
+): Promise<{
+  inbox: InboxEntry[];
+  newlyArrived: InboxEntry[];
+  storageMode?: 'redis' | 'local-file' | 'ephemeral';
+}> {
   const local = getInbox();
   try {
-    const res = await fetch(`/api/relics?receiver=${encodeURIComponent(myAddress)}`);
+    const res = await fetch(`/api/network?type=sync&address=${encodeURIComponent(myAddress)}`);
     if (!res.ok) return { inbox: local, newlyArrived: [] };
     const data = (await res.json()) as {
-      relics?: Array<{
+      incoming?: Array<{
         id: string;
         relicName: string;
         relicNumber?: number;
@@ -482,8 +487,38 @@ export async function syncIncomingRelicsFromServer(
         claimTx?: string;
         createdAt: number;
       }>;
+      outgoingIds?: string[];
       lastRelicNumber?: number;
+      storageMode?: 'redis' | 'local-file' | 'ephemeral';
     };
+
+    // Self-heal outgoing non-expired Relics if serverless cold start dropped them
+    const remoteOutgoingSet = new Set(data.outgoingIds || []);
+    const nowSec = Math.floor(Date.now() / 1000);
+    const localSent = getSentVouchers();
+    for (const s of localSent) {
+      const id = s.id || `${s.payload.voucher.sender.toLowerCase()}:${s.payload.voucher.nonce}`;
+      const exp = Number(s.payload.voucher.expiry || '0');
+      if (s.status !== 'claimed' && exp > nowSec && !remoteOutgoingSet.has(id)) {
+        void fetch('/api/network', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            action: 'send-relic',
+            id,
+            relicName: s.relicName,
+            relicNumber: s.relicNumber,
+            sender: s.payload.voucher.sender,
+            receiver: s.payload.voucher.receiver,
+            receiverUsername: s.receiverUsername,
+            amountWei: s.payload.voucher.amount,
+            payload: s.payload,
+            status: 'pending',
+            createdAt: s.createdAt,
+          }),
+        }).catch(() => {});
+      }
+    }
 
     if (data.lastRelicNumber && data.lastRelicNumber > 0) {
       const curCounter = Number(localStorage.getItem(KEYS.relicCounter) || '0');
@@ -493,7 +528,7 @@ export async function syncIncomingRelicsFromServer(
       }
     }
 
-    const remote = data.relics || [];
+    const remote = data.incoming || [];
     const byId = new Map<string, InboxEntry>();
     for (const item of local) {
       const key = item.id || item.payload.fingerprint;
@@ -526,7 +561,7 @@ export async function syncIncomingRelicsFromServer(
 
     const merged = [...byId.values()].sort((a, b) => b.acceptedAt - a.acceptedAt);
     saveInbox(merged);
-    return { inbox: merged, newlyArrived };
+    return { inbox: merged, newlyArrived, storageMode: data.storageMode };
   } catch {
     return { inbox: local, newlyArrived: [] };
   }
@@ -534,7 +569,7 @@ export async function syncIncomingRelicsFromServer(
 
 export async function markServerRelicClaimed(id: string, claimTx?: string): Promise<void> {
   try {
-    await fetch('/api/relics', {
+    await fetch('/api/network', {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ id, status: 'claimed', claimTx }),

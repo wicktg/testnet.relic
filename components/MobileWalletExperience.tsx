@@ -211,6 +211,7 @@ export function MobileWalletExperience() {
   const [pendingWithdrawText, setPendingWithdrawText] = useState('None');
   const [withdrawAmt, setWithdrawAmt] = useState('');
   const [dbEngine, setDbEngine] = useState<'IndexedDB' | 'Local Cache'>('IndexedDB');
+  const [cloudMode, setCloudMode] = useState<'redis' | 'local-file' | 'ephemeral' | null>(null);
 
   useEffect(() => {
     setMounted(true);
@@ -332,9 +333,11 @@ export function MobileWalletExperience() {
 
     // 2. Flush any Relics created while offline & pull incoming Relics
     void flushRelicOutbox();
-    syncIncomingRelicsFromServer(wallet.account.address).then(({ inbox: updatedInbox, newlyArrived }) => {
-      setInbox(updatedInbox);
-      for (const item of newlyArrived) {
+    syncIncomingRelicsFromServer(wallet.account.address).then(
+      ({ inbox: updatedInbox, newlyArrived, storageMode }) => {
+        setInbox(updatedInbox);
+        if (storageMode) setCloudMode(storageMode);
+        for (const item of newlyArrived) {
         const amtText = Number(formatEther(BigInt(item.payload.voucher.amount))).toFixed(4);
         setNotifications(
           addNotification({
@@ -2559,6 +2562,18 @@ export function MobileWalletExperience() {
                           <div className="flex items-center justify-between rounded-[14px] bg-[#faf8f5] px-3.5 py-2.5 text-[12.5px]">
                             <span className="text-[#7c6a5e]">Local Database</span>
                             <span className="font-semibold text-[#593a29]">{dbEngine}</span>
+                          </div>
+                          <div className="flex items-center justify-between rounded-[14px] bg-[#faf8f5] px-3.5 py-2.5 text-[12.5px]">
+                            <span className="text-[#7c6a5e]">Cloud Directory</span>
+                            <span className="font-semibold text-[#593a29]">
+                              {cloudMode === 'redis'
+                                ? 'Cloud Persistent'
+                                : cloudMode === 'local-file'
+                                  ? 'Local Disk'
+                                  : cloudMode === 'ephemeral'
+                                    ? 'Session Memory'
+                                    : 'Checking...'}
+                            </span>
                           </div>
                           <div className="flex items-center justify-between rounded-[14px] bg-[#faf8f5] px-3.5 py-2.5 text-[12.5px]">
                             <span className="text-[#7c6a5e]">Offline Support</span>
