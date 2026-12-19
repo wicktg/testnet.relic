@@ -1,12 +1,14 @@
 const DB_NAME = 'relic_wallet_db';
-const DB_VERSION = 1;
+const DB_VERSION = 2;
 
 export type RelicStoreName =
   | 'kv'
   | 'sent_vouchers'
   | 'inbox'
   | 'notifications'
-  | 'seen_nonces';
+  | 'seen_nonces'
+  | 'directory'
+  | 'outbox';
 
 const STORES: RelicStoreName[] = [
   'kv',
@@ -14,6 +16,8 @@ const STORES: RelicStoreName[] = [
   'inbox',
   'notifications',
   'seen_nonces',
+  'directory',
+  'outbox',
 ];
 
 let dbPromise: Promise<IDBDatabase | null> | null = null;
@@ -46,6 +50,12 @@ export function openRelicDb(): Promise<IDBDatabase | null> {
         }
         if (!db.objectStoreNames.contains('seen_nonces')) {
           db.createObjectStore('seen_nonces', { keyPath: 'key' });
+        }
+        if (!db.objectStoreNames.contains('directory')) {
+          db.createObjectStore('directory', { keyPath: 'username' });
+        }
+        if (!db.objectStoreNames.contains('outbox')) {
+          db.createObjectStore('outbox', { keyPath: 'id' });
         }
       };
 

@@ -71,7 +71,7 @@ export function HowItWorksSection() {
         <article className="relative min-h-[390px] overflow-hidden rounded-[26px] border border-[#3a2a21] bg-[#2a201b] p-5 shadow-[0_24px_60px_rgba(20,16,14,0.14)]">
           <img
             src="/images/voucher-obsidian-card.jpg"
-            alt="Obsidian Relic voucher artifact"
+            alt="Obsidian Relic crystal artifact"
             className="absolute inset-0 h-full w-full object-cover object-center"
           />
           <div className="absolute inset-0 bg-gradient-to-r from-[#14100e]/65 via-[#14100e]/25 to-transparent" />
@@ -89,7 +89,7 @@ export function HowItWorksSection() {
 
             <div className="my-auto py-6">
               <div className="font-mono-code text-[22px] font-semibold tracking-[0.04em] text-[#f3e3d6]">
-                Signed Voucher
+                Signed Relic
               </div>
               <div className="mt-1 font-mono-code text-[12px] text-white/80">
                 0x56c6…3F33 to 0x0E79…145b

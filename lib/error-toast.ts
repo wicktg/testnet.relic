@@ -16,7 +16,7 @@ export function formatShortError(input: unknown): string {
     return 'Not enough ETH for this move.';
   }
   if (lower.includes('user rejected') || lower.includes('denied')) return 'Action was cancelled in wallet.';
-  if (lower.includes('expired') || lower.includes('ttl')) return 'Payment voucher has already expired.';
+  if (lower.includes('expired') || lower.includes('ttl')) return 'This Relic has already expired.';
   if (lower.includes('already') || lower.includes('replay') || lower.includes('nonce')) {
     return 'This payment was already used.';
   }

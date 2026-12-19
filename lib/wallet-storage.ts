@@ -49,6 +49,9 @@ export interface VoucherPayload {
 }
 
 export interface InboxEntry {
+  id: string;
+  relicName: string;
+  relicNumber?: number;
   payload: VoucherPayload;
   acceptedAt: number;
   status: 'pending' | 'claimed';
@@ -56,14 +59,29 @@ export interface InboxEntry {
 }
 
 export interface SentEntry {
+  id: string;
+  relicName: string;
+  relicNumber?: number;
+  receiverUsername?: string;
   payload: VoucherPayload;
+  status?: 'pending' | 'claimed';
   createdAt: number;
+}
+
+export interface DirectoryEntry {
+  username: string;
+  address: `0x${string}`;
+  updatedAt: number;
 }
 
 const KEYS = {
   burnerPk: 'relic:burner_pk:v1',
   mnemonic: 'relic:mnemonic:v1',
   walletOpened: 'relic:wallet_opened:v1',
+  username: 'relic:username:v1',
+  relicCounter: 'relic:counter:v1',
+  directory: 'relic:directory:v1',
+  outbox: 'relic:outbox:v1',
   vaultAddress: 'relic:vault_address:v1',
   seenNonces: 'relic:seen_nonces:v1',
   inbox: 'relic:inbox:v1',
@@ -247,7 +265,7 @@ export function saveInbox(items: InboxEntry[]): void {
     'inbox',
     items.map((item, idx) => ({
       ...item,
-      id: `${item.payload.fingerprint}-${item.acceptedAt}-${idx}`,
+      id: item.id || `${item.payload.fingerprint}-${item.acceptedAt}-${idx}`,
     }))
   );
 }
@@ -256,18 +274,274 @@ export function getSentVouchers(): SentEntry[] {
   return readJson<SentEntry[]>(KEYS.sent, []);
 }
 
-export function saveSentVoucher(payload: VoucherPayload): void {
+export function allocateNextRelicName(): { relicName: string; relicNumber: number } {
+  const existing = Number(localStorage.getItem(KEYS.relicCounter) || '0');
+  const next = existing > 0 ? existing + 1 : 1000 + Math.floor(Math.random() * 8000);
+  localStorage.setItem(KEYS.relicCounter, String(next));
+  void dbSetKv(KEYS.relicCounter, String(next));
+  return { relicName: `Relic#${next}`, relicNumber: next };
+}
+
+export function saveSentVoucher(
+  payload: VoucherPayload,
+  meta?: { relicName?: string; relicNumber?: number; receiverUsername?: string }
+): SentEntry {
   const list = getSentVouchers();
-  list.unshift({ payload, createdAt: Date.now() });
-  const trimmed = list.slice(0, 20);
+  const allocated = meta?.relicName && meta?.relicNumber
+    ? { relicName: meta.relicName, relicNumber: meta.relicNumber }
+    : allocateNextRelicName();
+  const entry: SentEntry = {
+    id: `${payload.fingerprint}-${Date.now()}`,
+    relicName: allocated.relicName,
+    relicNumber: allocated.relicNumber,
+    receiverUsername: meta?.receiverUsername,
+    payload,
+    status: 'pending',
+    createdAt: Date.now(),
+  };
+  list.unshift(entry);
+  const trimmed = list.slice(0, 30);
   writeJson(KEYS.sent, trimmed);
   void dbReplaceStore(
     'sent_vouchers',
     trimmed.map((item, idx) => ({
       ...item,
-      id: `${item.payload.fingerprint}-${item.createdAt}-${idx}`,
+      id: item.id || `${item.payload.fingerprint}-${item.createdAt}-${idx}`,
     }))
   );
+  return entry;
+}
+
+export function normalizeUsername(raw: string): string {
+  return String(raw || '')
+    .trim()
+    .replace(/^@+/, '')
+    .toLowerCase();
+}
+
+export function validateUsername(raw: string): string | null {
+  const clean = normalizeUsername(raw);
+  if (!/^[a-z0-9_]{3,18}$/.test(clean)) {
+    return 'Username needs 3-18 letters, numbers, or _';
+  }
+  return null;
+}
+
+export function getSavedUsername(): string | null {
+  const val = localStorage.getItem(KEYS.username);
+  return val ? normalizeUsername(val) : null;
+}
+
+export function getLocalDirectory(): Record<string, DirectoryEntry> {
+  return readJson<Record<string, DirectoryEntry>>(KEYS.directory, {});
+}
+
+export function saveLocalDirectoryEntry(username: string, address: `0x${string}`): void {
+  const clean = normalizeUsername(username);
+  if (!clean) return;
+  const dir = getLocalDirectory();
+  for (const [k, v] of Object.entries(dir)) {
+    if (v.address.toLowerCase() === address.toLowerCase() && k !== clean) {
+      delete dir[k];
+    }
+  }
+  dir[clean] = { username: clean, address, updatedAt: Date.now() };
+  writeJson(KEYS.directory, dir);
+  void dbReplaceStore(
+    'directory',
+    Object.values(dir) as unknown as Record<string, unknown>[]
+  );
+}
+
+export async function saveAndRegisterUsername(
+  username: string,
+  address: `0x${string}`
+): Promise<{ ok: boolean; username: string; error?: string }> {
+  const clean = normalizeUsername(username);
+  const err = validateUsername(clean);
+  if (err) return { ok: false, username: clean, error: err };
+
+  const localDir = getLocalDirectory();
+  const localTaken = localDir[clean];
+  if (localTaken && localTaken.address.toLowerCase() !== address.toLowerCase()) {
+    return { ok: false, username: clean, error: 'Username is already taken.' };
+  }
+
+  try {
+    const res = await fetch('/api/directory', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username: clean, address }),
+    });
+    if (res.status === 409) {
+      return { ok: false, username: clean, error: 'Username is already taken.' };
+    }
+  } catch {
+    // Offline-safe: still persist locally and sync when online
+  }
+
+  localStorage.setItem(KEYS.username, clean);
+  void dbSetKv(KEYS.username, clean);
+  saveLocalDirectoryEntry(clean, address);
+  return { ok: true, username: clean };
+}
+
+export async function lookupRecipientUsername(
+  query: string
+): Promise<{ found: boolean; username?: string; address?: `0x${string}` }> {
+  const clean = normalizeUsername(query);
+  if (!clean || clean.startsWith('0x')) return { found: false };
+
+  const localDir = getLocalDirectory();
+  const localHit = localDir[clean];
+
+  try {
+    const res = await fetch(`/api/directory?q=${encodeURIComponent(clean)}`);
+    if (res.ok) {
+      const data = (await res.json()) as {
+        found?: boolean;
+        username?: string;
+        address?: `0x${string}`;
+      };
+      if (data.found && data.username && data.address) {
+        saveLocalDirectoryEntry(data.username, data.address);
+        return { found: true, username: data.username, address: data.address };
+      }
+    }
+  } catch {
+    // Fallback to IndexedDB/local directory when offline
+  }
+
+  if (localHit) {
+    return { found: true, username: localHit.username, address: localHit.address };
+  }
+  return { found: false };
+}
+
+export async function syncRelicSendAndOutbox(entry: SentEntry): Promise<void> {
+  const queue = readJson<SentEntry[]>(KEYS.outbox, []);
+  const existsInQueue = queue.some((q) => q.id === entry.id);
+  const nextQueue = existsInQueue ? queue : [entry, ...queue];
+  writeJson(KEYS.outbox, nextQueue);
+  void dbReplaceStore(
+    'outbox',
+    nextQueue.map((item) => ({ ...item })) as unknown as Record<string, unknown>[]
+  );
+  await flushRelicOutbox();
+}
+
+export async function flushRelicOutbox(): Promise<void> {
+  const queue = readJson<SentEntry[]>(KEYS.outbox, []);
+  if (queue.length === 0) return;
+
+  const remaining: SentEntry[] = [];
+  for (const item of queue) {
+    try {
+      const res = await fetch('/api/relics', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          id: item.id,
+          relicName: item.relicName,
+          relicNumber: item.relicNumber,
+          sender: item.payload.voucher.sender,
+          receiver: item.payload.voucher.receiver,
+          receiverUsername: item.receiverUsername,
+          amountWei: item.payload.voucher.amount,
+          payload: item.payload,
+          status: item.status || 'pending',
+          createdAt: item.createdAt,
+        }),
+      });
+      if (!res.ok) remaining.push(item);
+    } catch {
+      remaining.push(item);
+    }
+  }
+  writeJson(KEYS.outbox, remaining);
+  void dbReplaceStore(
+    'outbox',
+    remaining.map((item) => ({ ...item })) as unknown as Record<string, unknown>[]
+  );
+}
+
+export async function syncIncomingRelicsFromServer(
+  myAddress: string
+): Promise<{ inbox: InboxEntry[]; newlyArrived: InboxEntry[] }> {
+  const local = getInbox();
+  try {
+    const res = await fetch(`/api/relics?receiver=${encodeURIComponent(myAddress)}`);
+    if (!res.ok) return { inbox: local, newlyArrived: [] };
+    const data = (await res.json()) as {
+      relics?: Array<{
+        id: string;
+        relicName: string;
+        relicNumber?: number;
+        payload: VoucherPayload;
+        status: 'pending' | 'claimed';
+        claimTx?: string;
+        createdAt: number;
+      }>;
+      lastRelicNumber?: number;
+    };
+
+    if (data.lastRelicNumber && data.lastRelicNumber > 0) {
+      const curCounter = Number(localStorage.getItem(KEYS.relicCounter) || '0');
+      if (data.lastRelicNumber > curCounter) {
+        localStorage.setItem(KEYS.relicCounter, String(data.lastRelicNumber));
+        void dbSetKv(KEYS.relicCounter, String(data.lastRelicNumber));
+      }
+    }
+
+    const remote = data.relics || [];
+    const byId = new Map<string, InboxEntry>();
+    for (const item of local) {
+      const key = item.id || item.payload.fingerprint;
+      byId.set(key, item);
+    }
+
+    const newlyArrived: InboxEntry[] = [];
+    for (const r of remote) {
+      const existing = byId.get(r.id) || byId.get(r.payload.fingerprint);
+      if (!existing) {
+        const created: InboxEntry = {
+          id: r.id,
+          relicName: r.relicName,
+          relicNumber: r.relicNumber,
+          payload: r.payload,
+          acceptedAt: r.createdAt || Date.now(),
+          status: r.status || 'pending',
+          claimTx: r.claimTx,
+        };
+        byId.set(r.id, created);
+        newlyArrived.push(created);
+      } else if (r.status === 'claimed' && existing.status !== 'claimed') {
+        byId.set(existing.id || r.id, {
+          ...existing,
+          status: 'claimed',
+          claimTx: r.claimTx || existing.claimTx,
+        });
+      }
+    }
+
+    const merged = [...byId.values()].sort((a, b) => b.acceptedAt - a.acceptedAt);
+    saveInbox(merged);
+    return { inbox: merged, newlyArrived };
+  } catch {
+    return { inbox: local, newlyArrived: [] };
+  }
+}
+
+export async function markServerRelicClaimed(id: string, claimTx?: string): Promise<void> {
+  try {
+    await fetch('/api/relics', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id, status: 'claimed', claimTx }),
+    });
+  } catch {
+    // Offline-tolerant
+  }
 }
 
 export interface CachedBalanceSnapshot {
@@ -422,12 +696,14 @@ export async function hydrateLocalDatabase(): Promise<{
   }
 
   try {
-    const [kvRows, sentRows, inboxRows, notifRows, nonceRows] = await Promise.all([
+    const [kvRows, sentRows, inboxRows, notifRows, nonceRows, dirRows, outboxRows] = await Promise.all([
       dbGetAll<{ key: string; value: string }>('kv'),
-      dbGetAll<SentEntry & { id?: string }>('sent_vouchers'),
-      dbGetAll<InboxEntry & { id?: string }>('inbox'),
+      dbGetAll<SentEntry>('sent_vouchers'),
+      dbGetAll<InboxEntry>('inbox'),
       dbGetAll<WalletNotification>('notifications'),
       dbGetAll<{ key: string }>('seen_nonces'),
+      dbGetAll<DirectoryEntry>('directory'),
+      dbGetAll<SentEntry>('outbox'),
     ]);
 
     for (const row of kvRows) {
@@ -441,6 +717,8 @@ export async function hydrateLocalDatabase(): Promise<{
       KEYS.burnerPk,
       KEYS.mnemonic,
       KEYS.walletOpened,
+      KEYS.username,
+      KEYS.relicCounter,
       KEYS.vaultAddress,
       KEYS.pwSalt,
       KEYS.pwHash,
@@ -453,28 +731,38 @@ export async function hydrateLocalDatabase(): Promise<{
       }
     }
 
+    if (dirRows.length > 0 && Object.keys(getLocalDirectory()).length === 0) {
+      const dirMap: Record<string, DirectoryEntry> = {};
+      for (const d of dirRows) dirMap[d.username] = d;
+      writeJson(KEYS.directory, dirMap);
+    }
+
+    if (outboxRows.length > 0 && readJson<SentEntry[]>(KEYS.outbox, []).length === 0) {
+      writeJson(KEYS.outbox, outboxRows);
+    }
+
     if (sentRows.length > 0 && getSentVouchers().length === 0) {
-      const clean = sentRows.map(({ id: _id, ...rest }) => rest).sort((a, b) => b.createdAt - a.createdAt);
+      const clean = [...sentRows].sort((a, b) => b.createdAt - a.createdAt);
       writeJson(KEYS.sent, clean);
     } else if (getSentVouchers().length > 0 && sentRows.length === 0) {
       await dbReplaceStore(
         'sent_vouchers',
         getSentVouchers().map((item, idx) => ({
           ...item,
-          id: `${item.payload.fingerprint}-${item.createdAt}-${idx}`,
+          id: item.id || `${item.payload.fingerprint}-${item.createdAt}-${idx}`,
         }))
       );
     }
 
     if (inboxRows.length > 0 && getInbox().length === 0) {
-      const clean = inboxRows.map(({ id: _id, ...rest }) => rest).sort((a, b) => b.acceptedAt - a.acceptedAt);
+      const clean = [...inboxRows].sort((a, b) => b.acceptedAt - a.acceptedAt);
       writeJson(KEYS.inbox, clean);
     } else if (getInbox().length > 0 && inboxRows.length === 0) {
       await dbReplaceStore(
         'inbox',
         getInbox().map((item, idx) => ({
           ...item,
-          id: `${item.payload.fingerprint}-${item.acceptedAt}-${idx}`,
+          id: item.id || `${item.payload.fingerprint}-${item.acceptedAt}-${idx}`,
         }))
       );
     }

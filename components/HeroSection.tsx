@@ -8,7 +8,7 @@ import { RelicLogo } from './RelicLogo';
 const LEFT_NODES = [
   { label: '712', title: 'EIP-712 Typed Data', pos: 'left-[15%] top-[92px]' },
   { label: '46630', title: 'Robinhood Chain Testnet', pos: 'left-[5.5%] top-[192px]' },
-  { label: 'OFF', title: 'Offline Signed Vouchers', pos: 'left-[15.5%] top-[312px]' },
+  { label: 'OFF', title: 'Offline Signed Relics', pos: 'left-[15.5%] top-[312px]' },
 ];
 
 const RIGHT_NODES = [
@@ -142,7 +142,7 @@ export function HeroSection() {
 
                     <div className="mt-10">
                       <div className="text-[11px] text-white/75">
-                        {phoneTab === 'vault' ? 'Locked balance' : 'Offline voucher'}
+                        {phoneTab === 'vault' ? 'Locked balance' : 'Offline Relic'}
                       </div>
                       <div className="text-[28px] font-semibold leading-tight tracking-[-0.03em] tabular-nums text-white">
                         {phoneTab === 'vault' ? '0.0020' : '0.0005'}{' '}
@@ -171,7 +171,7 @@ export function HeroSection() {
                             : 'bg-white/20 text-white hover:bg-white/30'
                         }`}
                       >
-                        Offline Voucher
+                        Offline Relic
                       </button>
                     </div>
 

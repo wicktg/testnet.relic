@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { ArrowLeft, Check, Copy, Eye, EyeOff, LockKeyhole, ShieldCheck } from 'lucide-react';
+import { ArrowLeft, Check, Copy, Eye, EyeOff } from 'lucide-react';
 import {
   type MnemonicDraft,
   type WalletRecord,
@@ -10,15 +10,19 @@ import {
   getSavedWallet,
   hasPasswordSet,
   importWalletSecret,
+  normalizeUsername,
+  saveAndRegisterUsername,
   setWalletPassword,
   unlockWalletWithPassword,
   validatePassword,
+  validateUsername,
 } from '@/lib/wallet-storage';
 import { RelicLogo } from './RelicLogo';
+import { RelicLockIcon, RelicShieldSolidIcon, UsernameVerifiedTick } from './RelicBrandIcons';
 import { copyTextSafe } from '@/lib/clipboard';
 import { formatShortError } from '@/lib/error-toast';
 
-type WizardStep = 'unlock' | 'welcome' | 'password' | 'phrase' | 'verify' | 'import';
+type WizardStep = 'unlock' | 'welcome' | 'username' | 'password' | 'phrase' | 'verify' | 'import';
 
 const ROCK_BTN =
   'bg-gradient-to-b from-[#6e4b37] via-[#593a29] to-[#472d1f] text-[#faf8f5] border border-[#8a644d]/40 shadow-[inset_0_1px_0_rgba(255,244,232,0.22),0_10px_22px_rgba(71,45,31,0.24)] transition active:scale-[0.985]';
@@ -37,12 +41,14 @@ export function WalletOnboardingWizard({ onWalletReady, onError }: WalletOnboard
   const [unlockPw, setUnlockPw] = useState('');
   const [unlockShow, setUnlockShow] = useState(false);
 
-  // Create wallet password state (8+ chars standard)
+  // Username + Password state
+  const [createUsername, setCreateUsername] = useState('');
   const [createPw, setCreatePw] = useState('');
   const [createPwConfirm, setCreatePwConfirm] = useState('');
   const [showCreatePw, setShowCreatePw] = useState(false);
 
   // Import state
+  const [importUsername, setImportUsername] = useState('');
   const [importText, setImportText] = useState('');
   const [importPw, setImportPw] = useState('');
   const [importPwConfirm, setImportPwConfirm] = useState('');
@@ -53,6 +59,7 @@ export function WalletOnboardingWizard({ onWalletReady, onError }: WalletOnboard
   const [copiedPhrase, setCopiedPhrase] = useState(false);
   const [pickA, setPickA] = useState('');
   const [pickB, setPickB] = useState('');
+  const [submitting, setSubmitting] = useState(false);
 
   useEffect(() => {
     const saved = getSavedWallet();
@@ -70,6 +77,7 @@ export function WalletOnboardingWizard({ onWalletReady, onError }: WalletOnboard
     : '';
 
   const startCreateFlow = () => {
+    setCreateUsername('');
     setCreatePw('');
     setCreatePwConfirm('');
     setShowCreatePw(false);
@@ -78,6 +86,29 @@ export function WalletOnboardingWizard({ onWalletReady, onError }: WalletOnboard
     setCopiedPhrase(false);
     setPickA('');
     setPickB('');
+    setStep('username');
+  };
+
+  const handleUsernameContinue = async () => {
+    const err = validateUsername(createUsername);
+    if (err) {
+      onError(err);
+      return;
+    }
+    const clean = normalizeUsername(createUsername);
+    try {
+      const res = await fetch(`/api/directory?q=${encodeURIComponent(clean)}`);
+      if (res.ok) {
+        const data = (await res.json()) as { found?: boolean };
+        if (data.found) {
+          onError('Username is already taken.');
+          return;
+        }
+      }
+    } catch {
+      // Allow offline setup
+    }
+    setCreateUsername(clean);
     setStep('password');
   };
 
@@ -94,16 +125,26 @@ export function WalletOnboardingWizard({ onWalletReady, onError }: WalletOnboard
     setStep('phrase');
   };
 
-  const handleVerifySubmit = () => {
-    if (!draft) return;
+  const handleVerifySubmit = async () => {
+    if (!draft || submitting) return;
     const [idxA, idxB] = draft.challengeIndices;
     if (pickA !== draft.words[idxA] || pickB !== draft.words[idxB]) {
       onError('Selected recovery words do not match.');
       return;
     }
-    setWalletPassword(createPw);
-    const committed = commitCreatedWallet(draft.mnemonic, draft.privateKey);
-    onWalletReady(committed, 'created');
+    setSubmitting(true);
+    try {
+      setWalletPassword(createPw);
+      const committed = commitCreatedWallet(draft.mnemonic, draft.privateKey);
+      const reg = await saveAndRegisterUsername(createUsername, committed.account.address);
+      if (!reg.ok && reg.error) {
+        onError(reg.error);
+        return;
+      }
+      onWalletReady(committed, 'created');
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   const handleUnlockSubmit = () => {
@@ -115,7 +156,13 @@ export function WalletOnboardingWizard({ onWalletReady, onError }: WalletOnboard
     }
   };
 
-  const handleImportSubmit = () => {
+  const handleImportSubmit = async () => {
+    if (submitting) return;
+    const uErr = validateUsername(importUsername);
+    if (uErr) {
+      onError(uErr);
+      return;
+    }
     const pwCheck = validatePassword(importPw);
     if (pwCheck) {
       onError(formatShortError(pwCheck));
@@ -125,12 +172,20 @@ export function WalletOnboardingWizard({ onWalletReady, onError }: WalletOnboard
       onError('Entered passwords do not match.');
       return;
     }
+    setSubmitting(true);
     try {
       const imported = importWalletSecret(importText);
+      const reg = await saveAndRegisterUsername(importUsername, imported.account.address);
+      if (!reg.ok && reg.error) {
+        onError(reg.error);
+        return;
+      }
       setWalletPassword(importPw);
       onWalletReady(imported, 'imported');
     } catch (err) {
       onError(formatShortError(err));
+    } finally {
+      setSubmitting(false);
     }
   };
 
@@ -142,8 +197,8 @@ export function WalletOnboardingWizard({ onWalletReady, onError }: WalletOnboard
             <RelicLogo className="h-full w-full" />
           </div>
           {shortAddr && (
-            <span className="inline-flex items-center gap-1.5 rounded-full bg-white/80 px-3 py-1 font-mono-code text-[11px] font-semibold text-[#6b442b] shadow-xs">
-              <LockKeyhole className="h-3 w-3" />
+            <span className="inline-flex items-center gap-1.5 rounded-full bg-white/80 px-3 py-1 font-mono-code text-[11px] font-semibold text-[#593a29] shadow-xs">
+              <RelicLockIcon className="h-3.5 w-3.5" />
               {shortAddr}
             </span>
           )}
@@ -200,7 +255,7 @@ export function WalletOnboardingWizard({ onWalletReady, onError }: WalletOnboard
               setUnlockPw('');
               setStep('welcome');
             }}
-            className="text-[12px] font-semibold text-[#7a543e] underline-offset-4 hover:underline"
+            className="text-[12px] font-semibold text-[#593a29] underline-offset-4 hover:underline"
           >
             Forgot password or use another wallet
           </button>
@@ -216,14 +271,14 @@ export function WalletOnboardingWizard({ onWalletReady, onError }: WalletOnboard
           <div className="mx-auto mb-5 flex h-18 w-18 items-center justify-center rounded-[22px] border border-white/85 bg-white/80 p-3.5 shadow-[0_14px_34px_rgba(28,23,20,0.08)] backdrop-blur-md">
             <RelicLogo className="h-full w-full" />
           </div>
-          <span className="inline-flex rounded-full bg-[#ead7be]/80 px-3 py-1 text-[11px] font-semibold text-[#6b442b]">
+          <span className="inline-flex rounded-full bg-[#ead7be]/80 px-3 py-1 text-[11px] font-semibold text-[#593a29]">
             Relic Mobile App
           </span>
           <h2 className="mt-3.5 text-[1.6rem] font-bold leading-tight tracking-[-0.03em] text-[#14100e]">
             Create or import your wallet
           </h2>
           <p className="mt-2 text-[13.5px] leading-relaxed text-[#6b5e54]">
-            Protected by your password right on this phone so you can pay anyone offline.
+            Protected right on this phone so you can send Relics offline anytime.
           </p>
         </div>
 
@@ -249,7 +304,7 @@ export function WalletOnboardingWizard({ onWalletReady, onError }: WalletOnboard
             <button
               type="button"
               onClick={() => setStep('unlock')}
-              className="w-full pt-2 text-center text-[12px] font-semibold text-[#7a543e]"
+              className="w-full pt-2 text-center text-[12px] font-semibold text-[#593a29]"
             >
               Back to unlock ({shortAddr})
             </button>
@@ -262,6 +317,7 @@ export function WalletOnboardingWizard({ onWalletReady, onError }: WalletOnboard
   }
 
   if (step === 'import') {
+    const uValid = !validateUsername(importUsername);
     const pwValid = importPw.length >= 8;
     const pwMatch = pwValid && importPw === importPwConfirm;
     return (
@@ -275,7 +331,7 @@ export function WalletOnboardingWizard({ onWalletReady, onError }: WalletOnboard
             >
               <ArrowLeft className="h-4 w-4" />
             </button>
-            <span className="rounded-full bg-white/80 px-3 py-1 text-[11px] font-semibold text-[#7a543e]">
+            <span className="rounded-full bg-white/80 px-3 py-1 text-[11px] font-semibold text-[#593a29]">
               Import Wallet
             </span>
           </div>
@@ -284,15 +340,32 @@ export function WalletOnboardingWizard({ onWalletReady, onError }: WalletOnboard
             Open existing wallet
           </h2>
           <p className="mt-1.5 text-[12.5px] leading-relaxed text-[#6b5e54]">
-            Paste your 12-word recovery phrase or private key, then set a password for this device.
+            Choose a username, paste your recovery phrase or key, and set a password.
           </p>
 
-          <div className="mt-4 space-y-3 rounded-[22px] border border-white/85 bg-white/75 p-4 backdrop-blur-md">
+          <div className="mt-3.5 space-y-3 rounded-[22px] border border-white/85 bg-white/75 p-4 backdrop-blur-md">
+            <label className="block text-[11.5px] font-semibold text-[#6b5e54]">
+              Choose username
+              <div className="mt-1 flex items-center rounded-[12px] border border-[#e6ded4] bg-white/95 px-3">
+                <span className="font-mono-code text-[13px] font-semibold text-[#7a543e]">@</span>
+                <input
+                  id="input-import-username"
+                  type="text"
+                  value={importUsername}
+                  onChange={(e) => setImportUsername(e.target.value.replace(/[^a-zA-Z0-9_]/g, '').toLowerCase())}
+                  placeholder="yourname"
+                  autoComplete="off"
+                  className="w-full bg-transparent px-1.5 py-2.5 text-[13.5px] text-[#14100e] outline-none"
+                />
+                {uValid && <UsernameVerifiedTick className="h-4 w-4 shrink-0" />}
+              </div>
+            </label>
+
             <label className="block text-[11.5px] font-semibold text-[#6b5e54]">
               12-word phrase or private key
               <textarea
                 id="input-onboard-pk"
-                rows={3}
+                rows={2}
                 value={importText}
                 onChange={(e) => setImportText(e.target.value)}
                 placeholder="word1 word2 ... word12  or  0x..."
@@ -337,11 +410,11 @@ export function WalletOnboardingWizard({ onWalletReady, onError }: WalletOnboard
             </label>
 
             <div className="flex items-center justify-between text-[11px]">
-              <span className={pwValid ? 'font-semibold text-[#2e6f40]' : 'text-[#7c6a5e]'}>
+              <span className={pwValid ? 'font-semibold text-[#593a29]' : 'text-[#7c6a5e]'}>
                 {pwValid ? '8+ characters ready' : 'At least 8 characters'}
               </span>
               {importPwConfirm.length > 0 && (
-                <span className={pwMatch ? 'font-semibold text-[#2e6f40]' : 'text-[#a33b2e]'}>
+                <span className={pwMatch ? 'font-semibold text-[#593a29]' : 'text-[#a33b2e]'}>
                   {pwMatch ? 'Passwords match' : 'Passwords do not match'}
                 </span>
               )}
@@ -353,6 +426,7 @@ export function WalletOnboardingWizard({ onWalletReady, onError }: WalletOnboard
           <button
             id="btn-onboard-open-submit"
             type="button"
+            disabled={submitting}
             onClick={handleImportSubmit}
             className={`w-full rounded-[18px] py-3.5 text-[14px] font-semibold ${ROCK_BTN}`}
           >
@@ -363,7 +437,9 @@ export function WalletOnboardingWizard({ onWalletReady, onError }: WalletOnboard
     );
   }
 
-  const stepIndex = step === 'password' ? 1 : step === 'phrase' ? 2 : 3;
+  const stepIndex =
+    step === 'username' ? 1 : step === 'password' ? 2 : step === 'phrase' ? 3 : 4;
+  const usernameValid = !validateUsername(createUsername);
   const createPwValid = createPw.length >= 8;
   const createPwMatch = createPwValid && createPw === createPwConfirm;
 
@@ -374,7 +450,8 @@ export function WalletOnboardingWizard({ onWalletReady, onError }: WalletOnboard
           <button
             type="button"
             onClick={() => {
-              if (step === 'password') setStep('welcome');
+              if (step === 'username') setStep('welcome');
+              else if (step === 'password') setStep('username');
               else if (step === 'phrase') setStep('password');
               else setStep('phrase');
             }}
@@ -382,27 +459,67 @@ export function WalletOnboardingWizard({ onWalletReady, onError }: WalletOnboard
           >
             <ArrowLeft className="h-4 w-4" />
           </button>
-          <span className="rounded-full bg-white/80 px-3 py-1 text-[11px] font-semibold text-[#7a543e]">
-            Step {stepIndex} of 3
+          <span className="rounded-full bg-white/80 px-3 py-1 text-[11px] font-semibold text-[#593a29]">
+            Step {stepIndex} of 4
           </span>
         </div>
 
-        <div className="mb-5 grid grid-cols-3 gap-1.5">
-          {[1, 2, 3].map((n) => (
+        <div className="mb-5 grid grid-cols-4 gap-1.5">
+          {[1, 2, 3, 4].map((n) => (
             <div
               key={n}
               className={`h-1.5 rounded-full transition-colors ${
-                n <= stepIndex ? 'bg-[#7a543e]' : 'bg-white/60'
+                n <= stepIndex ? 'bg-[#6e4b37]' : 'bg-white/60'
               }`}
             />
           ))}
         </div>
 
-        {/* STEP 1: CREATE 8+ CHAR WALLET PASSWORD */}
+        {/* STEP 1: CHOOSE USERNAME */}
+        {step === 'username' && (
+          <div>
+            <h2 className="text-[1.35rem] font-bold leading-tight tracking-[-0.03em] text-[#14100e]">
+              Choose your username
+            </h2>
+            <p className="mt-1.5 text-[12.5px] leading-relaxed text-[#6b5e54]">
+              Anyone on Relic can send you Relics or ETH using your handle instead of a long address.
+            </p>
+
+            <div className="mt-4 rounded-[22px] border border-white/85 bg-white/75 p-4 backdrop-blur-md">
+              <label className="block text-[11.5px] font-semibold text-[#6b5e54]">
+                Username
+                <div className="mt-2 flex items-center rounded-[14px] border border-[#e6ded4] bg-white/95 px-3.5">
+                  <span className="font-mono-code text-[15px] font-bold text-[#7a543e]">@</span>
+                  <input
+                    id="input-create-username"
+                    type="text"
+                    value={createUsername}
+                    onChange={(e) =>
+                      setCreateUsername(e.target.value.replace(/[^a-zA-Z0-9_]/g, '').toLowerCase())
+                    }
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' && usernameValid) handleUsernameContinue();
+                    }}
+                    placeholder="alex_eth"
+                    autoComplete="off"
+                    className="w-full bg-transparent px-2 py-3 text-[15px] font-medium text-[#14100e] outline-none"
+                  />
+                  {usernameValid && <UsernameVerifiedTick className="h-4.5 w-4.5 shrink-0" />}
+                </div>
+              </label>
+
+              <p className="mt-2.5 text-[11px] text-[#7c6a5e]">
+                3 to 18 characters using lowercase letters, numbers, or underscores.
+              </p>
+            </div>
+          </div>
+        )}
+
+        {/* STEP 2: CREATE 8+ CHAR WALLET PASSWORD */}
         {step === 'password' && (
           <div>
-            <div className="mb-2 inline-flex items-center gap-1.5 rounded-full bg-[#ead7be]/80 px-2.5 py-1 text-[11px] font-semibold text-[#6b442b]">
-              <LockKeyhole className="h-3.5 w-3.5" />
+            <div className="mb-2 inline-flex items-center gap-1.5 rounded-full bg-[#ead7be]/80 px-2.5 py-1 text-[11px] font-semibold text-[#593a29]">
+              <RelicLockIcon className="h-3.5 w-3.5" />
               Wallet Password
             </div>
             <h2 className="text-[1.35rem] font-bold leading-tight tracking-[-0.03em] text-[#14100e]">
@@ -452,11 +569,11 @@ export function WalletOnboardingWizard({ onWalletReady, onError }: WalletOnboard
               </label>
 
               <div className="flex items-center justify-between pt-0.5 text-[11px]">
-                <span className={createPwValid ? 'font-semibold text-[#2e6f40]' : 'text-[#7c6a5e]'}>
+                <span className={createPwValid ? 'font-semibold text-[#593a29]' : 'text-[#7c6a5e]'}>
                   {createPwValid ? '8+ characters met' : `${createPw.length}/8 characters`}
                 </span>
                 {createPwConfirm.length > 0 && (
-                  <span className={createPwMatch ? 'font-semibold text-[#2e6f40]' : 'text-[#a33b2e]'}>
+                  <span className={createPwMatch ? 'font-semibold text-[#593a29]' : 'text-[#a33b2e]'}>
                     {createPwMatch ? 'Matches' : 'Does not match'}
                   </span>
                 )}
@@ -465,7 +582,7 @@ export function WalletOnboardingWizard({ onWalletReady, onError }: WalletOnboard
           </div>
         )}
 
-        {/* STEP 2: 12-WORD RECOVERY PHRASE */}
+        {/* STEP 3: 12-WORD RECOVERY PHRASE */}
         {step === 'phrase' && draft && (
           <div>
             <h2 className="text-[1.35rem] font-bold leading-tight tracking-[-0.03em] text-[#14100e]">
@@ -531,7 +648,7 @@ export function WalletOnboardingWizard({ onWalletReady, onError }: WalletOnboard
                   setCopiedPhrase(true);
                   setTimeout(() => setCopiedPhrase(false), 1400);
                 }}
-                className="inline-flex items-center gap-1.5 rounded-full bg-white/80 px-3.5 py-1.5 text-[11.5px] font-semibold text-[#7a543e]"
+                className="inline-flex items-center gap-1.5 rounded-full bg-white/80 px-3.5 py-1.5 text-[11.5px] font-semibold text-[#593a29]"
               >
                 {copiedPhrase ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
                 {copiedPhrase ? 'Copied 12 Words' : 'Copy Phrase'}
@@ -540,11 +657,11 @@ export function WalletOnboardingWizard({ onWalletReady, onError }: WalletOnboard
           </div>
         )}
 
-        {/* STEP 3: CONFIRM 2 RANDOM WORDS */}
+        {/* STEP 4: CONFIRM 2 RANDOM WORDS */}
         {step === 'verify' && draft && (
           <div>
-            <div className="mb-2 inline-flex items-center gap-1.5 rounded-full bg-[#2e6f40]/12 px-2.5 py-1 text-[11px] font-semibold text-[#2e6f40]">
-              <ShieldCheck className="h-3.5 w-3.5" />
+            <div className="mb-2 inline-flex items-center gap-1.5 rounded-full bg-[#ead7be]/80 px-2.5 py-1 text-[11px] font-semibold text-[#593a29]">
+              <RelicShieldSolidIcon className="h-3.5 w-3.5" />
               Final Step
             </div>
             <h2 className="text-[1.35rem] font-bold leading-tight tracking-[-0.03em] text-[#14100e]">
@@ -606,6 +723,18 @@ export function WalletOnboardingWizard({ onWalletReady, onError }: WalletOnboard
       </div>
 
       <div className="mt-4 pt-2">
+        {step === 'username' && (
+          <button
+            id="btn-username-continue"
+            type="button"
+            disabled={!usernameValid}
+            onClick={handleUsernameContinue}
+            className={`w-full rounded-[18px] py-3.5 text-[14px] font-semibold disabled:opacity-40 ${ROCK_BTN}`}
+          >
+            Continue
+          </button>
+        )}
+
         {step === 'password' && (
           <button
             id="btn-password-continue"
@@ -633,7 +762,7 @@ export function WalletOnboardingWizard({ onWalletReady, onError }: WalletOnboard
           <button
             id="btn-verify-words"
             type="button"
-            disabled={!pickA || !pickB}
+            disabled={!pickA || !pickB || submitting}
             onClick={handleVerifySubmit}
             className={`w-full rounded-[18px] py-3.5 text-[14px] font-semibold disabled:opacity-40 ${ROCK_BTN}`}
           >
