@@ -1,0 +1,17 @@
+out/
+cache/
+broadcast/
+node_modules/
+.next/
+dist/
+.relic/
+.bin/
+.vercel
+.aider-desk/
+lib/forge-std/
+lib/openzeppelin-contracts/
+.env
+.env*
+keys.json
+.agents/
+skills-lock.json

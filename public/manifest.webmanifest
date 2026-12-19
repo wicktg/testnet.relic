@@ -1,0 +1,18 @@
+{
+  "name": "Relic — Offline P2P ETH Vouchers",
+  "short_name": "Relic",
+  "description": "Offline ETH payments settled on Robinhood Chain Testnet.",
+  "start_url": "/wallet",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#faf8f5",
+  "theme_color": "#14100e",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

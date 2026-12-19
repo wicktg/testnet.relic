@@ -1,0 +1,87 @@
+@import "tailwindcss";
+
+:root {
+  --relic-bg: #faf8f5;
+  --relic-surface: #ffffff;
+  --relic-stone: #f3ede6;
+  --relic-obsidian: #14100e;
+  --relic-ink: #1c1714;
+  --relic-muted: #7c6a5e;
+  --relic-brown: #7a543e;
+  --relic-brown-dark: #5c3d2c;
+  --relic-brown-light: #a67c60;
+  --relic-line: #e6ded4;
+}
+
+html {
+  scroll-behavior: smooth;
+}
+
+body {
+  background-color: var(--relic-bg);
+  color: var(--relic-ink);
+  font-family: var(--font-sans), 'Segoe UI', system-ui, -apple-system, sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+
+.font-mono-code {
+  font-family: var(--font-mono), ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+/* Custom warm-brown range slider matching Mineral screenshot */
+input[type='range'].relic-range {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 100%;
+  height: 6px;
+  border-radius: 999px;
+  outline: none;
+  cursor: pointer;
+}
+
+input[type='range'].relic-range::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 18px;
+  height: 18px;
+  border-radius: 999px;
+  background: #7a543e;
+  border: 3px solid #ffffff;
+  box-shadow: 0 2px 8px rgba(20, 16, 14, 0.28);
+  transition: transform 120ms cubic-bezier(0.23, 1, 0.32, 1);
+}
+
+input[type='range'].relic-range::-webkit-slider-thumb:hover {
+  transform: scale(1.1);
+}
+
+input[type='range'].relic-range::-moz-range-thumb {
+  width: 18px;
+  height: 18px;
+  border-radius: 999px;
+  background: #7a543e;
+  border: 3px solid #ffffff;
+  box-shadow: 0 2px 8px rgba(20, 16, 14, 0.28);
+}
+
+/* Mineral-style V-chevron closing section mask */
+.closing-chevron {
+  clip-path: polygon(0 0, 100% 0, 100% 89%, 50% 100%, 0 89%);
+}
+
+@media (max-width: 767px) {
+  .closing-chevron {
+    clip-path: polygon(0 0, 100% 0, 100% 94%, 50% 100%, 0 94%);
+  }
+}
+
+@keyframes slideDown {
+  from {
+    opacity: 0;
+    transform: translateY(-14px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
