@@ -22,7 +22,6 @@ import {
   Shield,
   Trash2,
   Unlock,
-  Vault,
   X,
 } from 'lucide-react';
 import {
@@ -73,6 +72,13 @@ import {
 import { copyTextSafe } from '@/lib/clipboard';
 import { formatShortError } from '@/lib/error-toast';
 import { RelicLogo } from './RelicLogo';
+import {
+  RelicBellCrestIcon,
+  RelicReceivedIcon,
+  RelicSecurityIcon,
+  RelicSentIcon,
+  RelicVaultMoveIcon,
+} from './RelicNotificationIcons';
 import { TopErrorToast } from './TopErrorToast';
 import { WalletOnboardingWizard } from './WalletOnboardingWizard';
 
@@ -996,9 +1002,9 @@ export function MobileWalletExperience() {
                               }`}
                             >
                               {item.kind === 'received' ? (
-                                <ArrowDown className="h-4 w-4" />
+                                <RelicReceivedIcon className="h-4.5 w-4.5" />
                               ) : (
-                                <ArrowUpRight className="h-4 w-4" />
+                                <RelicSentIcon className="h-4.5 w-4.5" />
                               )}
                             </div>
                             <div>
@@ -1867,7 +1873,7 @@ export function MobileWalletExperience() {
                   <div className="max-h-[82dvh] w-full overflow-y-auto rounded-t-[28px] bg-white p-5">
                     <div className="flex items-center justify-between">
                       <div className="flex items-center gap-2">
-                        <Bell className="h-4 w-4 text-[#7a543e]" />
+                        <RelicBellCrestIcon className="h-4.5 w-4.5 text-[#7a543e]" />
                         <h3 className="text-[16px] font-bold">Notifications</h3>
                       </div>
                       <div className="flex items-center gap-2">
@@ -1896,7 +1902,9 @@ export function MobileWalletExperience() {
                     <div className="mt-4 space-y-2">
                       {notifications.length === 0 ? (
                         <div className="rounded-[18px] bg-[#faf8f5] p-6 text-center">
-                          <Bell className="mx-auto mb-2 h-5 w-5 text-[#9a887a]" />
+                          <div className="mx-auto mb-2.5 flex h-11 w-11 items-center justify-center rounded-full bg-[#efe6dc] text-[#7a543e]">
+                            <RelicBellCrestIcon className="h-5 w-5" />
+                          </div>
                           <p className="text-[12.5px] font-medium text-[#52463e]">
                             No activity alerts yet
                           </p>
@@ -1908,18 +1916,18 @@ export function MobileWalletExperience() {
                         notifications.map((item) => {
                           const Icon =
                             item.kind === 'received'
-                              ? ArrowDown
+                              ? RelicReceivedIcon
                               : item.kind === 'sent'
-                                ? ArrowUpRight
+                                ? RelicSentIcon
                                 : item.kind === 'vault'
-                                  ? Vault
-                                  : Shield;
+                                  ? RelicVaultMoveIcon
+                                  : RelicSecurityIcon;
                           const iconTint =
                             item.kind === 'received'
-                              ? 'bg-[#e6f3e8] text-[#2e6f40]'
+                              ? 'bg-[#e8f2ea] text-[#2e6f40]'
                               : item.kind === 'sent'
-                                ? 'bg-[#f4ebe2] text-[#7a543e]'
-                                : 'bg-[#ede5dc] text-[#52463e]';
+                                ? 'bg-[#f4ebe2] text-[#6e4b37]'
+                                : 'bg-[#efe6dc] text-[#593a29]';
                           return (
                             <div
                               key={item.id}
@@ -1928,7 +1936,7 @@ export function MobileWalletExperience() {
                               <div
                                 className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full ${iconTint}`}
                               >
-                                <Icon className="h-4 w-4" />
+                                <Icon className="h-4.5 w-4.5" />
                               </div>
                               <div className="min-w-0 flex-1">
                                 <div className="flex items-center justify-between gap-2">
