@@ -64,7 +64,7 @@ export function WalletOnboardingWizard({ onWalletReady, onError }: WalletOnboard
   useEffect(() => {
     const saved = getSavedWallet();
     if (saved && hasPasswordSet()) {
-      setSavedAddress(saved.account.address);
+      setSavedAddress(saved.address);
       setStep('unlock');
     } else {
       setSavedAddress(null);
@@ -137,8 +137,8 @@ export function WalletOnboardingWizard({ onWalletReady, onError }: WalletOnboard
     setSubmitting(true);
     try {
       setWalletPassword(createPw);
-      const committed = commitCreatedWallet(draft.mnemonic, draft.privateKey);
-      const reg = await saveAndRegisterUsername(createUsername, committed.account.address);
+      const committed = commitCreatedWallet(draft.mnemonic, draft.secretKeyBase58);
+      const reg = await saveAndRegisterUsername(createUsername, committed.address);
       if (!reg.ok && reg.error) {
         onError(reg.error);
         return;
@@ -177,7 +177,7 @@ export function WalletOnboardingWizard({ onWalletReady, onError }: WalletOnboard
     setSubmitting(true);
     try {
       const imported = importWalletSecret(importText);
-      const reg = await saveAndRegisterUsername(importUsername, imported.account.address);
+      const reg = await saveAndRegisterUsername(importUsername, imported.address);
       if (!reg.ok && reg.error) {
         onError(reg.error);
         return;
@@ -313,7 +313,7 @@ export function WalletOnboardingWizard({ onWalletReady, onError }: WalletOnboard
           )}
         </div>
 
-        <p className="text-center text-[11.5px] text-[#7c6a5e]">Robinhood Testnet · Offline Ready</p>
+        <p className="text-center text-[11.5px] text-[#7c6a5e]">Solana Devnet · SOL &amp; USDC</p>
       </div>
     );
   }
@@ -370,7 +370,7 @@ export function WalletOnboardingWizard({ onWalletReady, onError }: WalletOnboard
                 rows={2}
                 value={importText}
                 onChange={(e) => setImportText(e.target.value)}
-                placeholder="word1 word2 ... word12  or  0x..."
+                placeholder="word1 word2 ... word12  or  Solana Base58 private key"
                 autoComplete="off"
                 className="mt-1.5 w-full rounded-[12px] border border-[#e6ded4] bg-white/95 px-3 py-2 font-mono-code text-[12px] text-[#14100e] outline-none focus:border-[#7a543e]"
               />

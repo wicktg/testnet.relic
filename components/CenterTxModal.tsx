@@ -1,8 +1,9 @@
 'use client';
 
+import type { RelicAsset } from '@shared/relic.mjs';
 import { ObsidianRelicStone } from './ObsidianRelicStone';
 import {
-  EthSymbol,
+  AssetSymbol,
   RelicLockIcon,
   RelicSendIcon,
   RelicShieldSolidIcon,
@@ -11,10 +12,11 @@ import {
 
 export interface CenterModalState {
   status: 'pending' | 'success';
-  kind: 'relic' | 'send' | 'lock' | 'unlock' | 'withdraw' | 'claim';
+  kind: 'relic' | 'send' | 'lock' | 'unlock' | 'claim';
   title: string;
+  asset?: RelicAsset;
   amountText?: string;
-  amountEth?: number;
+  amountNum?: number;
   recipientLabel?: string;
   relicName?: string;
   subtitle?: string;
@@ -32,6 +34,7 @@ export function CenterTxModal({ modal, onClose }: CenterTxModalProps) {
   if (!modal) return null;
 
   const isPending = modal.status === 'pending';
+  const activeAsset: RelicAsset = modal.asset || 'SOL';
 
   return (
     <div
@@ -45,7 +48,6 @@ export function CenterTxModal({ modal, onClose }: CenterTxModalProps) {
             'radial-gradient(circle at 18% 0%, rgba(221,230,236,0.7) 0%, transparent 55%), radial-gradient(circle at 90% 100%, rgba(235,213,183,0.65) 0%, transparent 58%)',
         }}
       >
-        {/* Subtle stone texture lattice */}
         <div
           className="pointer-events-none absolute inset-0 opacity-[0.04]"
           style={{
@@ -59,15 +61,15 @@ export function CenterTxModal({ modal, onClose }: CenterTxModalProps) {
             <div className="mx-auto mb-4 flex h-16 w-16 items-center justify-center rounded-full border border-[#dfd2c3] bg-white">
               <div className="h-9 w-9 animate-spin rounded-full border-[3px] border-[#e6ded4] border-t-[#593a29]" />
             </div>
-          ) : modal.kind === 'relic' && typeof modal.amountEth === 'number' ? (
+          ) : modal.kind === 'relic' && typeof modal.amountNum === 'number' ? (
             <div className="mx-auto mb-2 flex justify-center">
-              <ObsidianRelicStone amountEth={modal.amountEth} size="md" />
+              <ObsidianRelicStone amount={modal.amountNum} asset={activeAsset} size="md" />
             </div>
           ) : (
             <div className="mx-auto mb-4 flex h-16 w-16 items-center justify-center rounded-[20px] border border-white bg-gradient-to-br from-[#f6f3ef] to-[#e7dfd6]">
               {modal.kind === 'lock' ? (
                 <RelicLockIcon className="h-7 w-7" />
-              ) : modal.kind === 'unlock' || modal.kind === 'withdraw' ? (
+              ) : modal.kind === 'unlock' ? (
                 <RelicUnlockIcon className="h-7 w-7 text-[#593a29]" />
               ) : modal.kind === 'send' ? (
                 <RelicSendIcon className="h-7 w-7" />
@@ -89,8 +91,9 @@ export function CenterTxModal({ modal, onClose }: CenterTxModalProps) {
 
           {modal.amountText && (
             <div className="mt-2 inline-flex items-center justify-center gap-1.5 rounded-[16px] border border-[#e6ded4] bg-white/90 px-4 py-2 text-[1.5rem] font-bold tabular-nums text-[#14100e]">
-              <EthSymbol className="h-5 w-5 text-[#593a29]" />
+              <AssetSymbol asset={activeAsset} className="h-5 w-5 text-[#593a29]" />
               <span>{modal.amountText}</span>
+              <span className="text-[12px] font-semibold text-[#7c6a5e]">{activeAsset}</span>
             </div>
           )}
 

@@ -1,9 +1,11 @@
 'use client';
 
 import type { CSSProperties } from 'react';
+import type { RelicAsset } from '@shared/relic.mjs';
 
 interface ObsidianRelicStoneProps {
-  amountEth: number;
+  amount?: number;
+  asset?: RelicAsset;
   crackStage?: 0 | 1 | 2 | 3;
   size?: 'sm' | 'md' | 'lg';
   shaking?: boolean;
@@ -18,8 +20,11 @@ interface TierPalette {
   crack: string;
 }
 
-function getTierPalette(amountEth: number): TierPalette {
-  if (amountEth >= 0.25) {
+function getTierPalette(amount: number, asset: RelicAsset = 'SOL'): TierPalette {
+  // Normalize to USD-equivalent visual tiers: SOL (~$100 scale) vs USDC ($1 scale)
+  const usdScore = asset === 'USDC' ? amount : amount * 100;
+
+  if (usdScore >= 250) {
     return {
       deep: '#6B4205',
       mid: '#C7891A',
@@ -29,7 +34,7 @@ function getTierPalette(amountEth: number): TierPalette {
       crack: '#FFFBE0',
     };
   }
-  if (amountEth >= 0.05) {
+  if (usdScore >= 50) {
     return {
       deep: '#5C1120',
       mid: '#B52F45',
@@ -39,7 +44,7 @@ function getTierPalette(amountEth: number): TierPalette {
       crack: '#FFE8EC',
     };
   }
-  if (amountEth >= 0.01) {
+  if (usdScore >= 10) {
     return {
       deep: '#542B16',
       mid: '#9E5831',
@@ -49,7 +54,7 @@ function getTierPalette(amountEth: number): TierPalette {
       crack: '#FFF2E3',
     };
   }
-  if (amountEth >= 0.001) {
+  if (usdScore >= 1) {
     return {
       deep: '#3D1D8F',
       mid: '#7344DF',
@@ -79,12 +84,13 @@ const SHARDS = [
 ];
 
 export function ObsidianRelicStone({
-  amountEth,
+  amount = 0,
+  asset = 'SOL',
   crackStage = 0,
   size = 'lg',
   shaking = false,
 }: ObsidianRelicStoneProps) {
-  const palette = getTierPalette(amountEth);
+  const palette = getTierPalette(amount, asset);
   const dim = size === 'sm' ? 'h-12 w-12' : size === 'md' ? 'h-24 w-24' : 'h-40 w-40';
   const isBroken = crackStage === 3;
 

@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { isAddress } from 'viem';
+import { isValidSolanaAddress } from '@shared/relic.mjs';
 import {
   cleanUsername,
   getDirectoryByAddress,
@@ -29,12 +29,10 @@ export async function GET(req: NextRequest) {
     });
   }
 
-  if (addr && isAddress(addr)) {
+  if (addr && isValidSolanaAddress(addr)) {
     const match = await getDirectoryByAddress(addr);
     return NextResponse.json(
-      match
-        ? { found: true, username: match.username, address: match.address }
-        : { found: false }
+      match ? { found: true, username: match.username, address: match.address } : { found: false }
     );
   }
 

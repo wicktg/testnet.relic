@@ -4,26 +4,26 @@ import { useState } from 'react';
 import Link from 'next/link';
 import { ArrowRight } from 'lucide-react';
 import {
-  EthSymbol,
   RelicCrystalNavIcon,
   RelicLockIcon,
   RelicNetworkStoneIcon,
-  RelicReceiveIcon,
   RelicSendIcon,
   RelicShieldSolidIcon,
+  SolSymbol,
+  UsdcSymbol,
 } from './RelicBrandIcons';
 import { RelicLogo } from './RelicLogo';
 
 const LEFT_NODES = [
-  { id: 'shield', title: 'Cryptographic Seal', pos: 'left-[15%] top-[92px]' },
-  { id: 'network', title: 'Robinhood Testnet', pos: 'left-[5.5%] top-[192px]' },
+  { id: 'shield', title: 'Ed25519 Offline Seal', pos: 'left-[15%] top-[92px]' },
+  { id: 'network', title: 'Solana Devnet', pos: 'left-[5.5%] top-[192px]' },
   { id: 'send', title: 'Instant Transfer', pos: 'left-[15.5%] top-[312px]' },
 ];
 
 const RIGHT_NODES = [
   { id: 'crystal', title: 'Obsidian Relics', pos: 'right-[15%] top-[92px]' },
-  { id: 'eth', title: 'Locked Native ETH', pos: 'right-[5.5%] top-[192px]' },
-  { id: 'lock', title: 'Safe Vault Protection', pos: 'right-[15.5%] top-[312px]' },
+  { id: 'sol', title: 'Native SOL & USDC', pos: 'right-[5.5%] top-[192px]' },
+  { id: 'lock', title: 'Durable Nonce Vault', pos: 'right-[15.5%] top-[312px]' },
 ];
 
 function renderNodeIcon(id: string) {
@@ -36,17 +36,17 @@ function renderNodeIcon(id: string) {
       return <RelicSendIcon className="h-5 w-5" />;
     case 'crystal':
       return <RelicCrystalNavIcon className="h-5 w-5" />;
-    case 'eth':
-      return <EthSymbol className="h-5 w-5 text-[#593a29]" />;
+    case 'sol':
+      return <SolSymbol className="h-5 w-5 text-[#593a29]" />;
     case 'lock':
       return <RelicLockIcon className="h-5 w-5" />;
     default:
-      return <RelicReceiveIcon className="h-5 w-5" />;
+      return <UsdcSymbol className="h-5 w-5 text-[#593a29]" />;
   }
 }
 
 export function HeroSection() {
-  const [phoneTab, setPhoneTab] = useState<'vault' | 'relic'>('vault');
+  const [phoneTab, setPhoneTab] = useState<'sol' | 'usdc'>('sol');
 
   return (
     <section className="relative overflow-hidden bg-gradient-to-b from-[#ffffff] via-[#faf8f5] to-[#faf8f5] px-4 pb-12 pt-14 text-center sm:px-6 md:pt-20">
@@ -107,19 +107,19 @@ export function HeroSection() {
           <br className="hidden sm:inline" /> offline{' '}
           <span className="mx-1 inline-flex -translate-y-1 items-center align-middle">
             <span className="flex h-10 w-10 items-center justify-center rounded-full border-2 border-white bg-gradient-to-br from-[#f3ede6] to-[#ded2c5] text-[#472d1f] shadow-md sm:h-11 sm:w-11">
-              <EthSymbol className="h-5 w-5" />
+              <SolSymbol className="h-5 w-5" />
             </span>
-            <span className="-ml-2.5 flex h-10 w-10 items-center justify-center rounded-full border-2 border-white bg-white p-1.5 shadow-md sm:h-11 sm:w-11">
-              <RelicLogo className="h-full w-full" />
+            <span className="-ml-2.5 flex h-10 w-10 items-center justify-center rounded-full border-2 border-white bg-gradient-to-br from-[#faf8f5] to-[#e7dfd6] text-[#593a29] shadow-md sm:h-11 sm:w-11">
+              <UsdcSymbol className="h-5 w-5" />
             </span>
           </span>{' '}
-          <span className="text-[#7c6a5e]">world of</span>
+          <span className="text-[#7c6a5e]">Solana</span>
           <br />
           payments
         </h1>
 
         <p className="mx-auto mt-5 max-w-[460px] text-[14.5px] leading-relaxed text-[#6b5e54] sm:text-[15.5px]">
-          Send and receive with zero signal. Lock funds once, pass an offline Relic to any friend, and crack it open when back online.
+          Send Solana and USDC with zero signal. Lock funds in your offline vault, pass a signed Relic to any friend, and crack it open on-chain.
         </p>
 
         <div className="mt-6">
@@ -159,7 +159,7 @@ export function HeroSection() {
                     <div className="flex items-start justify-between">
                       <div>
                         <div className="text-[13px] font-semibold text-white">Offline Vault</div>
-                        <div className="text-[11px] text-white/75">Robinhood Testnet</div>
+                        <div className="text-[11px] text-white/75">Solana Devnet</div>
                       </div>
                       <span className="rounded-full bg-white/15 px-2 py-0.5 font-mono-code text-[10px] text-white/90">
                         Active
@@ -168,43 +168,47 @@ export function HeroSection() {
 
                     <div className="mt-10">
                       <div className="text-[11px] text-white/75">
-                        {phoneTab === 'vault' ? 'Locked balance' : 'Offline Relic'}
+                        {phoneTab === 'sol' ? 'Locked SOL balance' : 'Offline USDC Relic'}
                       </div>
                       <div className="mt-0.5 inline-flex items-center gap-1.5 text-[28px] font-semibold leading-tight tracking-[-0.03em] tabular-nums text-white">
-                        <EthSymbol className="h-5 w-5 text-[#e8d5c2]" />
-                        <span>{phoneTab === 'vault' ? '0.0020' : '0.0005'}</span>
+                        {phoneTab === 'sol' ? (
+                          <SolSymbol className="h-5 w-5 text-[#e8d5c2]" />
+                        ) : (
+                          <UsdcSymbol className="h-5 w-5 text-[#e8d5c2]" />
+                        )}
+                        <span>{phoneTab === 'sol' ? '1.250' : '25.00'}</span>
                       </div>
                     </div>
 
                     <div className="mt-4 flex gap-2">
                       <button
                         type="button"
-                        onClick={() => setPhoneTab('vault')}
+                        onClick={() => setPhoneTab('sol')}
                         className={`rounded-full px-3.5 py-1 text-[11px] font-semibold transition ${
-                          phoneTab === 'vault'
+                          phoneTab === 'sol'
                             ? 'bg-white text-[#472d1f]'
                             : 'bg-white/20 text-white hover:bg-white/30'
                         }`}
                       >
-                        Vault
+                        SOL
                       </button>
                       <button
                         type="button"
-                        onClick={() => setPhoneTab('relic')}
+                        onClick={() => setPhoneTab('usdc')}
                         className={`rounded-full px-3.5 py-1 text-[11px] font-semibold transition ${
-                          phoneTab === 'relic'
+                          phoneTab === 'usdc'
                             ? 'bg-white text-[#472d1f]'
                             : 'bg-white/20 text-white hover:bg-white/30'
                         }`}
                       >
-                        Offline Relic
+                        USDC
                       </button>
                     </div>
 
                     <svg className="mt-5 h-16 w-full" viewBox="0 0 220 68" fill="none" aria-hidden="true">
                       <path
                         d={
-                          phoneTab === 'vault'
+                          phoneTab === 'sol'
                             ? 'M8 56 L52 46 L94 49 L134 24 L172 34 L212 12'
                             : 'M8 52 L56 38 L104 42 L144 18 L182 22 L212 8'
                         }
@@ -214,13 +218,13 @@ export function HeroSection() {
                         strokeLinejoin="round"
                       />
                       <circle cx="134" cy="24" r="3" fill="#ffffff" />
-                      <circle cx="212" cy={phoneTab === 'vault' ? '12' : '8'} r="3.5" fill="#d5b29b" />
+                      <circle cx="212" cy={phoneTab === 'sol' ? '12' : '8'} r="3.5" fill="#d5b29b" />
                     </svg>
                   </div>
                 </div>
 
                 <p className="mx-auto max-w-[200px] text-center text-[11px] leading-snug text-white/85">
-                  Accessible to anyone who wants to settle offline.
+                  Built for Solana &amp; USDC offline payments.
                 </p>
               </div>
             </div>

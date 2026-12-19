@@ -1,13 +1,42 @@
 import type { SVGProps } from 'react';
+import type { RelicAsset } from '@shared/relic.mjs';
 
 type IconProps = SVGProps<SVGSVGElement> & { className?: string };
 
-export function EthSymbol({ className = 'h-4 w-4', ...rest }: IconProps) {
+export function SolSymbol({ className = 'h-4 w-4', ...rest }: IconProps) {
   return (
     <svg className={className} viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" {...rest}>
-      <path d="M12 2L5.5 12.2L12 16L18.5 12.2L12 2Z" opacity="0.92" />
-      <path d="M12 17.3L5.5 13.5L12 22L18.5 13.5L12 17.3Z" opacity="0.62" />
+      <path d="M5.4 7.4C5.7 7.1 6.1 6.9 6.6 6.9H19.4C19.8 6.9 20.1 7.4 19.8 7.8L17.4 10.3C17.1 10.6 16.7 10.8 16.2 10.8H3.4C3 10.8 2.7 10.3 3 9.9L5.4 7.4Z" />
+      <path d="M3.4 11.4H16.2C16.7 11.4 17.1 11.6 17.4 11.9L19.8 14.4C20.1 14.8 19.8 15.3 19.4 15.3H6.6C6.1 15.3 5.7 15.1 5.4 14.8L3 12.3C2.7 11.9 3 11.4 3.4 11.4Z" opacity="0.72" />
+      <path d="M5.4 15.9C5.7 15.6 6.1 15.4 6.6 15.4H19.4C19.8 15.4 20.1 15.9 19.8 16.3L17.4 18.8C17.1 19.1 16.7 19.3 16.2 19.3H3.4C3 19.3 2.7 18.8 3 18.4L5.4 15.9Z" />
     </svg>
+  );
+}
+
+export function UsdcSymbol({ className = 'h-4 w-4', ...rest }: IconProps) {
+  return (
+    <svg className={className} viewBox="0 0 24 24" fill="none" aria-hidden="true" {...rest}>
+      <circle cx="12" cy="12" r="10" fill="currentColor" opacity="0.14" />
+      <circle cx="12" cy="12" r="9.2" stroke="currentColor" strokeWidth="1.7" />
+      <path
+        d="M12 6.8V17.2M14.3 9.5C14.3 8.5 13.3 7.8 12 7.8C10.7 7.8 9.8 8.5 9.8 9.4C9.8 10.4 10.7 10.9 12 11.2C13.3 11.5 14.4 12.1 14.4 13.2C14.4 14.2 13.4 15 12 15C10.6 15 9.7 14.3 9.7 13.3"
+        stroke="currentColor"
+        strokeWidth="1.7"
+        strokeLinecap="round"
+      />
+    </svg>
+  );
+}
+
+export function AssetSymbol({
+  asset = 'SOL',
+  className = 'h-4 w-4',
+  ...rest
+}: IconProps & { asset?: RelicAsset }) {
+  return asset === 'USDC' ? (
+    <UsdcSymbol className={className} {...rest} />
+  ) : (
+    <SolSymbol className={className} {...rest} />
   );
 }
 

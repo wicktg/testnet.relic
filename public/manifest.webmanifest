@@ -1,7 +1,7 @@
 {
-  "name": "Relic · Offline ETH Relics",
+  "name": "Relic · Offline Solana & USDC Relics",
   "short_name": "Relic",
-  "description": "Offline ETH payments settled on Robinhood Chain Testnet.",
+  "description": "Offline SOL and USDC payments settled on Solana.",
   "start_url": "/wallet",
   "scope": "/",
   "display": "standalone",

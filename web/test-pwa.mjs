@@ -2,40 +2,35 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { parseEther } from 'viem';
-import { privateKeyToAccount } from 'viem/accounts';
+import { Keypair } from '@solana/web3.js';
 import {
-  CHAIN_ID,
-  DEFAULT_VAULT_ADDRESS,
-  decodeVoucherPayload,
-  encodeVoucherPayload,
-  signVoucherOffline,
-  verifyVoucherOffline,
-} from '../shared/voucher.mjs';
+  deriveWalletsFromMnemonic,
+  parseAssetAmount,
+  signRelicOffline,
+  verifyRelicOffline,
+} from '../shared/relic.mjs';
 
-const SENDER_PK = '0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80';
-const RECEIVER_PK = '0x59c6995e998f97a5a0044966f0945389dc9e86dae88c7a8412f4603b6b78690d';
-const receiver = privateKeyToAccount(RECEIVER_PK);
+const sender = deriveWalletsFromMnemonic(
+  'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about'
+);
+const receiver = Keypair.generate();
 
-test('Signed voucher JSON encode -> decode -> offline EIP-712 verify + replay block', async () => {
+test('Solana USDC & SOL Relic JSON encode -> decode -> Ed25519 verify + replay block', async () => {
   const now = 1_800_000_000;
-  const payload = await signVoucherOffline({
-    privateKey: SENDER_PK,
-    vaultAddress: DEFAULT_VAULT_ADDRESS,
-    chainId: CHAIN_ID,
-    receiver: receiver.address,
-    amountWei: parseEther('0.0005'),
+  const payload = await signRelicOffline({
+    mainAddress: sender.address,
+    vaultSecretKeyBase58: sender.vaultSecretKeyBase58,
+    receiver: receiver.publicKey.toBase58(),
+    asset: 'USDC',
+    amountBaseUnits: parseAssetAmount('10.25', 'USDC'),
     nonce: 77n,
     expiry: BigInt(now + 600),
   });
 
-  const encoded = encodeVoucherPayload(payload);
-  const decodedPayload = decodeVoucherPayload(encoded);
+  const decoded = JSON.parse(JSON.stringify(payload));
   const seen = new Set();
-  const res = await verifyVoucherOffline(decodedPayload, {
-    expectedChainId: CHAIN_ID,
-    expectedVault: DEFAULT_VAULT_ADDRESS,
-    expectedReceiver: receiver.address,
+  const res = await verifyRelicOffline(decoded, {
+    expectedReceiver: receiver.publicKey.toBase58(),
     minTtlSeconds: 60,
     nowSeconds: now,
     seenNonces: seen,
@@ -44,19 +39,17 @@ test('Signed voucher JSON encode -> decode -> offline EIP-712 verify + replay bl
 
   assert.equal(res.valid, true);
   assert.equal(res.fingerprint, payload.fingerprint);
-  assert.equal(res.voucher.amount, parseEther('0.0005'));
+  assert.equal(BigInt(decoded.relic.amount), parseAssetAmount('10.25', 'USDC'));
 
-  const secondCheck = await verifyVoucherOffline(decodedPayload, {
-    expectedChainId: CHAIN_ID,
-    expectedVault: DEFAULT_VAULT_ADDRESS,
-    expectedReceiver: receiver.address,
+  const replay = await verifyRelicOffline(decoded, {
+    expectedReceiver: receiver.publicKey.toBase58(),
     minTtlSeconds: 60,
     nowSeconds: now,
     seenNonces: seen,
     recordSeen: true,
   });
-  assert.equal(secondCheck.valid, false);
-  assert.match(secondCheck.reason, /duplicate/i);
+  assert.equal(replay.valid, false);
+  assert.match(replay.reason, /duplicate/i);
 });
 
 test('Next.js public PWA bundle includes manifest, icon, editorial assets, and sw.js', () => {
@@ -65,9 +58,10 @@ test('Next.js public PWA bundle includes manifest, icon, editorial assets, and s
   assert.ok(fs.existsSync(path.join(pubDir, 'icon.svg')), 'public/icon.svg exists');
   for (const img of [
     'hero-phone-portrait.jpg',
-    'voucher-obsidian-card.jpg',
-    'sim-collateral-card.jpg',
-    'sim-hills-bg.jpg',
+    'bento-step-lock.jpg',
+    'bento-step-relic.jpg',
+    'bento-step-settle.jpg',
+    'mobile-only-relic.jpg',
     'closing-sky-portrait.jpg',
     'horizon-beam.jpg',
   ]) {

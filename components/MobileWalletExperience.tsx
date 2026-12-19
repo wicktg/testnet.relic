@@ -8,35 +8,45 @@ import {
   ChevronLeft,
   ChevronRight,
   Copy,
-  ExternalLink,
   Eye,
   EyeOff,
   Trash2,
   X,
 } from 'lucide-react';
 import {
-  createPublicClient,
-  createWalletClient,
-  formatEther,
-  getAddress,
-  http,
-  isAddress,
-  parseEther,
-} from 'viem';
+  ASSOCIATED_TOKEN_PROGRAM_ID,
+  TOKEN_PROGRAM_ID,
+  createAssociatedTokenAccountIdempotentInstruction,
+  createTransferCheckedInstruction,
+  getAssociatedTokenAddressSync,
+} from '@solana/spl-token';
 import {
-  CHAIN_ID,
-  EXPLORER_URL,
-  FAUCET_URL,
-  RELIC_VAULT_ABI,
-  RPC_URL,
-  robinhoodTestnet,
-  signVoucherOffline,
-} from '@shared/voucher.mjs';
+  LAMPORTS_PER_SOL,
+  PublicKey,
+  SystemProgram,
+  Transaction,
+} from '@solana/web3.js';
+import {
+  type RelicAsset,
+  SOLANA_CLUSTER,
+  SOLANA_RPC_URL,
+  USDC_MINT_DEVNET,
+  createVaultDurableNonceAccount,
+  fetchDurableNonceState,
+  fetchSolanaWalletBalances,
+  formatAssetAmount,
+  getSolanaConnection,
+  isValidSolanaAddress,
+  normalizeSolanaAddress,
+  parseAssetAmount,
+  signRelicOffline,
+  verifyRelicOffline,
+} from '@shared/relic.mjs';
 import {
   type BalanceHistoryPoint,
   type InboxEntry,
   type SentEntry,
-  type VoucherPayload,
+  type SolanaRelicPayload,
   type WalletNotification,
   type WalletRecord,
   addNotification,
@@ -48,8 +58,8 @@ import {
   getNotifications,
   getSavedUsername,
   getSavedWallet,
-  getSentVouchers,
-  getVaultAddress,
+  getSentRelics,
+  getVaultNonceCache,
   hasWalletSetup,
   hydrateLocalDatabase,
   lockWalletSession,
@@ -62,7 +72,8 @@ import {
   saveAndRegisterUsername,
   saveCachedBalances,
   saveInbox,
-  saveSentVoucher,
+  saveSentRelic,
+  saveVaultNonceCache,
   setWalletPassword,
   syncIncomingRelicsFromServer,
   syncRelicSendAndOutbox,
@@ -77,7 +88,7 @@ import {
   ActivityReceivedStoneIcon,
   ActivitySentStoneIcon,
   ActivityVaultStoneIcon,
-  EthSymbol,
+  AssetSymbol,
   RelicBellSolidIcon,
   RelicCrystalNavIcon,
   RelicGearIcon,
@@ -99,7 +110,7 @@ import { WalletOnboardingWizard } from './WalletOnboardingWizard';
 type WalletScreen = 'home' | 'balance' | 'send' | 'lock' | 'receive' | 'relics';
 
 const ROCK_BTN =
-  'bg-gradient-to-b from-[#6e4b37] via-[#593a29] to-[#472d1f] text-[#faf8f5] border border-[#8a644d]/40 shadow-[inset_0_1px_0_rgba(255,244,232,0.22),0_10px_22px_rgba(71,45,31,0.24)] transition active:scale-[0.985]';
+  'bg-gradient-to-b from-[#6e4b37] via-[#593a29] to-[#472d1f] text-[#faf8f5] border border-[#8a644d]/40 transition active:scale-[0.985]';
 
 function buildCurvePath(values: number[], width: number, height: number, padY = 12): string {
   const safe = values.length >= 2 ? values : [0, ...values, values[0] ?? 0];
@@ -141,7 +152,8 @@ function getLast7DaysLabels() {
 }
 
 function shortAddr(addr: string) {
-  return `${addr.slice(0, 6)}...${addr.slice(-4)}`;
+  if (!addr || addr.length < 10) return addr;
+  return `${addr.slice(0, 5)}...${addr.slice(-4)}`;
 }
 
 function formatShortTime(ts: number) {
@@ -149,6 +161,17 @@ function formatShortTime(ts: number) {
     month: 'short',
     day: 'numeric',
   });
+}
+
+function formatAssetDisplay(baseUnits: bigint, asset: RelicAsset): string {
+  if (baseUnits <= 0n) return asset === 'USDC' ? '0.00' : '0.000';
+  const num = Number(formatAssetAmount(baseUnits, asset));
+  if (asset === 'USDC') {
+    return num.toFixed(2);
+  }
+  if (num < 0.0001) return '<0.0001';
+  const fixed4 = num.toFixed(4);
+  return fixed4.endsWith('0') ? num.toFixed(3) : fixed4;
 }
 
 export function MobileWalletExperience() {
@@ -163,8 +186,9 @@ export function MobileWalletExperience() {
   const [isOnline, setIsOnline] = useState(true);
   const [swStatus, setSwStatus] = useState('Offline Ready');
   const [screen, setScreen] = useState<WalletScreen>('home');
+  const [activeAsset, setActiveAsset] = useState<RelicAsset>('SOL');
 
-  // Top Pop-up Error Toast (max 5-8 words)
+  // Top Pop-up Error Toast
   const [topError, setTopError] = useState<string | null>(null);
   const errorTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -177,7 +201,7 @@ export function MobileWalletExperience() {
     }, 4200);
   }, []);
 
-  // Center Rabby-Style Transaction Modal
+  // Center Rabby-Style Modal
   const [txModal, setTxModal] = useState<CenterModalState | null>(null);
 
   // Sheets
@@ -187,34 +211,38 @@ export function MobileWalletExperience() {
   const [mobileUrl, setMobileUrl] = useState('');
   const [copiedUrl, setCopiedUrl] = useState(false);
 
-  // Settings Sub-views & Password Gate
+  // Settings Modal Sub-views
   const [settingsTab, setSettingsTab] = useState<
     'menu' | 'phrase' | 'privateKey' | 'password' | 'network' | 'reset'
   >('menu');
   const [settingsPw, setSettingsPw] = useState('');
-  const [settingsPwShow, setSettingsPwShow] = useState(false);
   const [settingsSecretUnlocked, setSettingsSecretUnlocked] = useState(false);
-  const [copiedSecret, setCopiedSecret] = useState<'phrase' | 'key' | null>(null);
+  const [copiedSecret, setCopiedSecret] = useState(false);
   const [curPw, setCurPw] = useState('');
   const [nextPw, setNextPw] = useState('');
   const [nextPwConfirm, setNextPwConfirm] = useState('');
+  const [showChangePw, setShowChangePw] = useState(false);
   const [pwChangeOk, setPwChangeOk] = useState(false);
+  const [airdropBusy, setAirdropBusy] = useState(false);
 
-  // Dedicated Vault / Lock Flow
+  // Lock / Vault Flows
   const [lockTab, setLockTab] = useState<'lock' | 'unlock'>('lock');
-  const [lockAmt, setLockAmt] = useState('0.005');
+  const [lockAsset, setLockAsset] = useState<RelicAsset>('SOL');
+  const [lockAmt, setLockAmt] = useState('0.05');
+  const [unlockAmt, setUnlockAmt] = useState('0.05');
   const [lockBusy, setLockBusy] = useState(false);
 
   // Notifications
   const [notifications, setNotifications] = useState<WalletNotification[]>([]);
 
   // Send Screen
+  const [sendAsset, setSendAsset] = useState<RelicAsset>('SOL');
   const [amountInput, setAmountInput] = useState('0.000');
   const [amountPristine, setAmountPristine] = useState(true);
   const [recipientInput, setRecipientInput] = useState('');
   const [resolvedRecipient, setResolvedRecipient] = useState<{
     username?: string;
-    address?: `0x${string}`;
+    address?: string;
     verified: boolean;
   }>({ verified: false });
   const [sendBusy, setSendBusy] = useState(false);
@@ -226,6 +254,7 @@ export function MobileWalletExperience() {
   const [crackStage, setCrackStage] = useState<0 | 1 | 2 | 3>(0);
   const [shakingRelic, setShakingRelic] = useState(false);
   const [revealedAmountText, setRevealedAmountText] = useState<string | null>(null);
+  const [revealedAsset, setRevealedAsset] = useState<RelicAsset>('SOL');
   const [claimingRelic, setClaimingRelic] = useState(false);
 
   // Data & Balances
@@ -233,11 +262,12 @@ export function MobileWalletExperience() {
   const [inbox, setInbox] = useState<InboxEntry[]>([]);
   const [balanceHistory, setBalanceHistory] = useState<BalanceHistoryPoint[]>([]);
 
-  const [eoaWei, setEoaWei] = useState<bigint>(0n);
-  const [vaultWei, setVaultWei] = useState<bigint>(0n);
+  const [mainSolLamports, setMainSolLamports] = useState<bigint>(0n);
+  const [mainUsdcUnits, setMainUsdcUnits] = useState<bigint>(0n);
+  const [vaultSolLamports, setVaultSolLamports] = useState<bigint>(0n);
+  const [vaultUsdcUnits, setVaultUsdcUnits] = useState<bigint>(0n);
   const [hasLoadedBalances, setHasLoadedBalances] = useState(false);
-  const [pendingWithdrawText, setPendingWithdrawText] = useState('None');
-  const [withdrawAmt, setWithdrawAmt] = useState('');
+  const [hasDurableNonce, setHasDurableNonce] = useState(false);
   const [dbEngine, setDbEngine] = useState<'IndexedDB' | 'Local Cache'>('IndexedDB');
   const [cloudMode, setCloudMode] = useState<'redis' | 'local-file' | 'ephemeral' | null>(null);
 
@@ -272,15 +302,17 @@ export function MobileWalletExperience() {
           setWallet(saved);
           setUnlocked(true);
           setUsername(getSavedUsername());
-          setSentList(getSentVouchers());
+          setSentList(getSentRelics());
           setInbox(getInbox());
           setNotifications(getNotifications());
           setBalanceHistory(getBalanceHistory());
+          setHasDurableNonce(Boolean(getVaultNonceCache()?.durableNonceValue));
           const cachedBal = getCachedBalances();
           if (cachedBal) {
-            setEoaWei(cachedBal.eoaWei);
-            setVaultWei(cachedBal.vaultWei);
-            setPendingWithdrawText(cachedBal.pendingText);
+            setMainSolLamports(cachedBal.mainSolLamports);
+            setMainUsdcUnits(cachedBal.mainUsdcUnits);
+            setVaultSolLamports(cachedBal.vaultSolLamports);
+            setVaultUsdcUnits(cachedBal.vaultUsdcUnits);
             setHasLoadedBalances(true);
           }
         }
@@ -331,110 +363,107 @@ export function MobileWalletExperience() {
     };
   }, [isMobileView]);
 
-  const getOnlineClients = useCallback(() => {
-    if (!wallet) throw new Error('Wallet not unlocked');
-    const publicClient = createPublicClient({
-      chain: robinhoodTestnet,
-      transport: http(RPC_URL),
-    });
-    const walletClient = createWalletClient({
-      account: wallet.account,
-      chain: robinhoodTestnet,
-      transport: http(RPC_URL),
-    });
-    return { publicClient, walletClient, activeAddress: wallet.account.address };
-  }, [wallet]);
-
   const refreshLiveState = useCallback(async () => {
     if (!wallet) return;
 
-    // 1. Always keep local DB snapshots up to date even offline
     if (!isOnline) {
-      setSentList(getSentVouchers());
+      setSentList(getSentRelics());
       setInbox(getInbox());
       return;
     }
 
     const activeUsername = getSavedUsername();
     if (activeUsername) {
-      void saveAndRegisterUsername(activeUsername, wallet.account.address);
+      void saveAndRegisterUsername(activeUsername, wallet.address);
     }
 
-    // 2. Flush any Relics created while offline & pull incoming Relics
     void flushRelicOutbox();
-    syncIncomingRelicsFromServer(wallet.account.address).then(
+    syncIncomingRelicsFromServer(wallet.address).then(
       ({ inbox: updatedInbox, newlyArrived, storageMode }) => {
         setInbox(updatedInbox);
         if (storageMode) setCloudMode(storageMode);
         for (const item of newlyArrived) {
-        const amtText = Number(formatEther(BigInt(item.payload.voucher.amount))).toFixed(4);
-        setNotifications(
-          addNotification({
-            kind: 'received',
-            title: `New Relic waiting`,
-            detail: `${amtText} ETH ready to open.`,
-          })
-        );
-      }
-    });
-
-    // 3. Live on-chain contract status & balances
-    const vaultAddress = getVaultAddress();
-    if (!isAddress(vaultAddress)) return;
-    try {
-      const { publicClient, activeAddress } = getOnlineClients();
-      const [eoa, locked, pending] = await Promise.all([
-        publicClient.getBalance({ address: activeAddress }),
-        publicClient.readContract({
-          address: vaultAddress as `0x${string}`,
-          abi: RELIC_VAULT_ABI,
-          functionName: 'balances',
-          args: [activeAddress],
-        }) as Promise<bigint>,
-        publicClient.readContract({
-          address: vaultAddress as `0x${string}`,
-          abi: RELIC_VAULT_ABI,
-          functionName: 'pendingWithdrawals',
-          args: [activeAddress],
-        }) as Promise<[bigint, bigint]>,
-      ]);
-
-      const prevCached = getCachedBalances();
-      const prevTotal = prevCached ? prevCached.eoaWei + prevCached.vaultWei : null;
-      const nextTotal = eoa + locked;
-      if (prevTotal !== null && nextTotal > prevTotal) {
-        const inc = Number(formatEther(nextTotal - prevTotal)).toFixed(4);
-        if (Number(inc) > 0) {
+          const amtText = formatAssetDisplay(BigInt(item.payload.relic.amount), item.asset);
           setNotifications(
             addNotification({
               kind: 'received',
-              title: `Received +${inc} ETH`,
-              detail: 'Funds arrived in your wallet.',
+              title: 'New Relic waiting',
+              detail: `${amtText} ${item.asset} ready to open.`,
+            })
+          );
+        }
+      }
+    );
+
+    try {
+      const conn = getSolanaConnection(SOLANA_RPC_URL);
+      const [mainBal, vaultBal] = await Promise.all([
+        fetchSolanaWalletBalances(conn, wallet.address),
+        fetchSolanaWalletBalances(conn, wallet.vaultAddress),
+      ]);
+
+      const nonceCache = getVaultNonceCache();
+      if (nonceCache?.nonceAccountAddress) {
+        const latestNonce = await fetchDurableNonceState(conn, nonceCache.nonceAccountAddress);
+        if (latestNonce?.nonce) {
+          saveVaultNonceCache({
+            nonceAccountAddress: nonceCache.nonceAccountAddress,
+            durableNonceValue: latestNonce.nonce,
+            updatedAt: Date.now(),
+          });
+          setHasDurableNonce(true);
+        }
+      }
+
+      const prevCached = getCachedBalances();
+      if (prevCached) {
+        const incSol =
+          mainBal.solLamports +
+          vaultBal.solLamports -
+          (prevCached.mainSolLamports + prevCached.vaultSolLamports);
+        const incUsdc =
+          mainBal.usdcBaseUnits +
+          vaultBal.usdcBaseUnits -
+          (prevCached.mainUsdcUnits + prevCached.vaultUsdcUnits);
+
+        if (incSol > 10_000n) {
+          setNotifications(
+            addNotification({
+              kind: 'received',
+              title: `Received +${formatAssetDisplay(incSol, 'SOL')} SOL`,
+              detail: 'Funds arrived on Solana Devnet.',
+            })
+          );
+        }
+        if (incUsdc > 1_000n) {
+          setNotifications(
+            addNotification({
+              kind: 'received',
+              title: `Received +${formatAssetDisplay(incUsdc, 'USDC')} USDC`,
+              detail: 'USDC arrived on Solana Devnet.',
             })
           );
         }
       }
 
-      setEoaWei(eoa);
-      setVaultWei(locked);
+      setMainSolLamports(mainBal.solLamports);
+      setMainUsdcUnits(mainBal.usdcBaseUnits);
+      setVaultSolLamports(vaultBal.solLamports);
+      setVaultUsdcUnits(vaultBal.usdcBaseUnits);
       setHasLoadedBalances(true);
 
-      const [pendingAmt, unlockTime] = pending;
-      let nextPendingText = 'None';
-      if (pendingAmt > 0n) {
-        const now = BigInt(Math.floor(Date.now() / 1000));
-        const left = unlockTime > now ? `${(unlockTime - now).toString()}s left` : 'Ready now';
-        nextPendingText = `${formatEther(pendingAmt)} ETH (${left})`;
-      }
-      setPendingWithdrawText(nextPendingText);
-      saveCachedBalances(eoa, locked, nextPendingText);
+      saveCachedBalances({
+        mainSolLamports: mainBal.solLamports,
+        mainUsdcUnits: mainBal.usdcBaseUnits,
+        vaultSolLamports: vaultBal.solLamports,
+        vaultUsdcUnits: vaultBal.usdcBaseUnits,
+      });
       setBalanceHistory(getBalanceHistory());
     } catch {
-      // Offline resilient: retain last cached state
+      // Offline resilient: keep cached balances
     }
-  }, [getOnlineClients, isOnline, wallet]);
+  }, [isOnline, wallet]);
 
-  // Live polling across all screens (online + offline refresh)
   useEffect(() => {
     if (!unlocked) return;
     refreshLiveState();
@@ -444,15 +473,10 @@ export function MobileWalletExperience() {
     return () => clearInterval(timer);
   }, [unlocked, screen, isOnline, refreshLiveState]);
 
-  // Live username / address lookup while typing recipient in Send
   useEffect(() => {
     const raw = recipientInput.trim();
-    if (!raw) {
+    if (!raw || isValidSolanaAddress(raw)) {
       setResolvedRecipient({ verified: false });
-      return;
-    }
-    if (isAddress(raw)) {
-      setResolvedRecipient({ address: getAddress(raw), verified: false });
       return;
     }
     const clean = normalizeUsername(raw);
@@ -460,59 +484,62 @@ export function MobileWalletExperience() {
       setResolvedRecipient({ verified: false });
       return;
     }
-
     let cancelled = false;
-    const timer = setTimeout(async () => {
+    const t = setTimeout(async () => {
       const hit = await lookupRecipientUsername(clean);
       if (cancelled) return;
-      if (hit.found && hit.address) {
-        setResolvedRecipient({
-          username: hit.username,
-          address: hit.address,
-          verified: true,
-        });
+      if (hit.found && hit.address && hit.username) {
+        setResolvedRecipient({ username: hit.username, address: hit.address, verified: true });
       } else {
         setResolvedRecipient({ verified: false });
       }
-    }, 180);
-
+    }, 220);
     return () => {
       cancelled = true;
-      clearTimeout(timer);
+      clearTimeout(t);
     };
   }, [recipientInput]);
 
-  const handleWalletReady = (
-    readyWallet: WalletRecord,
-    _mode: 'created' | 'imported' | 'unlocked'
-  ) => {
+  const handleWalletReady = (readyWallet: WalletRecord, mode: 'created' | 'imported' | 'unlocked') => {
     setWallet(readyWallet);
     setUnlocked(true);
     setUsername(getSavedUsername());
-    setSentList(getSentVouchers());
+    setSentList(getSentRelics());
     setInbox(getInbox());
-    setNotifications(getNotifications());
-    const cachedBal = getCachedBalances();
-    if (cachedBal) {
-      setEoaWei(cachedBal.eoaWei);
-      setVaultWei(cachedBal.vaultWei);
-      setPendingWithdrawText(cachedBal.pendingText);
-      setHasLoadedBalances(true);
+    setBalanceHistory(getBalanceHistory());
+    setHasDurableNonce(Boolean(getVaultNonceCache()?.durableNonceValue));
+
+    if (mode === 'created') {
+      setNotifications(
+        addNotification({
+          kind: 'system',
+          title: 'Solana wallet ready',
+          detail: 'Main wallet and Offline Vault are set up.',
+        })
+      );
+    } else if (mode === 'imported') {
+      setNotifications(
+        addNotification({
+          kind: 'system',
+          title: 'Wallet imported',
+          detail: 'Recovered Solana wallet on this device.',
+        })
+      );
+    } else {
+      setNotifications(getNotifications());
     }
-    setScreen('home');
   };
 
   const handleSaveMissingUsername = async () => {
     if (!wallet || usernameBusy) return;
     setUsernameBusy(true);
     try {
-      const res = await saveAndRegisterUsername(promptUsername, wallet.account.address);
+      const res = await saveAndRegisterUsername(promptUsername, wallet.address);
       if (!res.ok) {
-        showError(res.error || 'Enter a valid username.');
+        showError(res.error || 'Choose another username.');
         return;
       }
       setUsername(res.username);
-      setPromptUsername('');
     } finally {
       setUsernameBusy(false);
     }
@@ -521,9 +548,8 @@ export function MobileWalletExperience() {
   const resetSettingsModalState = () => {
     setSettingsTab('menu');
     setSettingsPw('');
-    setSettingsPwShow(false);
     setSettingsSecretUnlocked(false);
-    setCopiedSecret(null);
+    setCopiedSecret(false);
     setCurPw('');
     setNextPw('');
     setNextPwConfirm('');
@@ -591,13 +617,17 @@ export function MobileWalletExperience() {
 
   const handleMaxPress = () => {
     setAmountPristine(false);
-    const srcWei = !isOnline ? vaultWei : eoaWei;
-    if (srcWei > 0n) {
-      const exact = formatEther(srcWei);
-      const parts = exact.split('.');
-      setAmountInput(parts[1] ? `${parts[0]}.${parts[1].slice(0, 6)}` : parts[0]);
+    const srcUnits = !isOnline
+      ? sendAsset === 'USDC'
+        ? vaultUsdcUnits
+        : vaultSolLamports
+      : sendAsset === 'USDC'
+        ? mainUsdcUnits
+        : mainSolLamports;
+    if (srcUnits > 0n) {
+      setAmountInput(formatAssetAmount(srcUnits, sendAsset));
     } else {
-      setAmountInput('0.000');
+      setAmountInput(sendAsset === 'USDC' ? '0.00' : '0.000');
     }
   };
 
@@ -605,11 +635,11 @@ export function MobileWalletExperience() {
     if (!wallet || sendBusy) return;
 
     const rawDest = recipientInput.trim();
-    let targetAddr: `0x${string}` | null = null;
+    let targetAddr: string | null = null;
     let targetLabel = '';
 
-    if (isAddress(rawDest)) {
-      targetAddr = getAddress(rawDest);
+    if (isValidSolanaAddress(rawDest)) {
+      targetAddr = normalizeSolanaAddress(rawDest);
       targetLabel = shortAddr(targetAddr);
     } else if (resolvedRecipient.verified && resolvedRecipient.address) {
       targetAddr = resolvedRecipient.address;
@@ -623,55 +653,66 @@ export function MobileWalletExperience() {
     }
 
     if (!targetAddr) {
-      showError('Enter a valid username or address.');
+      showError('Enter a valid username or Solana address.');
       return;
     }
 
-    let parsedVal = 0n;
+    let parsedUnits = 0n;
     try {
-      parsedVal = parseEther(amountInput || '0');
-    } catch {
-      showError('Enter an amount greater than zero.');
+      parsedUnits = parseAssetAmount(amountInput || '0', sendAsset);
+    } catch (err) {
+      showError(err);
       return;
     }
-    if (parsedVal <= 0n) {
+    if (parsedUnits <= 0n) {
       showError('Enter an amount greater than zero.');
       return;
     }
 
-    const numEth = Number(formatEther(parsedVal));
+    const numAmount = Number(formatAssetAmount(parsedUnits, sendAsset));
     const autoOfflineRelic = !isOnline;
 
     if (autoOfflineRelic) {
       setSendBusy(true);
       try {
-        const expiry = BigInt(Math.floor(Date.now() / 1000) + 600);
-        const payload = (await signVoucherOffline({
-          privateKey: wallet.privateKey,
-          vaultAddress: getVaultAddress(),
-          chainId: CHAIN_ID,
+        const expiry = BigInt(Math.floor(Date.now() / 1000) + 86400);
+        const nonceCache = getVaultNonceCache();
+        const payload = (await signRelicOffline({
+          mainAddress: wallet.address,
+          vaultSecretKeyBase58: wallet.vaultSecretKeyBase58,
           receiver: targetAddr,
-          amountWei: parsedVal,
+          asset: sendAsset,
+          amountBaseUnits: parsedUnits,
           nonce: BigInt(Date.now()),
           expiry,
-        })) as VoucherPayload;
+          durableNonceAccount: nonceCache?.nonceAccountAddress || null,
+          durableNonceValue: nonceCache?.durableNonceValue || null,
+        })) as SolanaRelicPayload;
 
-        const saved = saveSentVoucher(payload, {
+        const saved = saveSentRelic(payload, {
           receiverUsername: resolvedRecipient.username,
         });
-        setSentList(getSentVouchers());
+        setSentList(getSentRelics());
         void syncRelicSendAndOutbox(saved);
 
-        const curEoaNum = Number(formatEther(eoaWei));
-        const curVaultNum = Number(formatEther(vaultWei));
-        const adjVaultNum = Math.max(0, curVaultNum - numEth);
-        setBalanceHistory(recordBalancePoint(curEoaNum + adjVaultNum, adjVaultNum));
+        const curTotSol = Number(mainSolLamports + vaultSolLamports) / 1e9;
+        const curValSol = Number(vaultSolLamports) / 1e9;
+        const curTotUsdc = Number(mainUsdcUnits + vaultUsdcUnits) / 1e6;
+        const curValUsdc = Number(vaultUsdcUnits) / 1e6;
+        setBalanceHistory(
+          recordBalancePoint(
+            sendAsset === 'SOL' ? Math.max(0, curTotSol - numAmount) : curTotSol,
+            sendAsset === 'SOL' ? Math.max(0, curValSol - numAmount) : curValSol,
+            sendAsset === 'USDC' ? Math.max(0, curTotUsdc - numAmount) : curTotUsdc,
+            sendAsset === 'USDC' ? Math.max(0, curValUsdc - numAmount) : curValUsdc
+          )
+        );
 
         setNotifications(
           addNotification({
             kind: 'sent',
             title: `${saved.relicName} sent`,
-            detail: `${amountInput} ETH sent to ${targetLabel}.`,
+            detail: `${amountInput} ${sendAsset} sent to ${targetLabel}.`,
           })
         );
 
@@ -679,9 +720,10 @@ export function MobileWalletExperience() {
           status: 'success',
           kind: 'relic',
           title: 'Relic Sent',
+          asset: sendAsset,
           relicName: saved.relicName,
           amountText: amountInput,
-          amountEth: numEth,
+          amountNum: numAmount,
           recipientLabel: targetLabel,
           subtitle: 'Saved offline and will sync online.',
         });
@@ -697,32 +739,89 @@ export function MobileWalletExperience() {
     setTxModal({
       status: 'pending',
       kind: 'send',
-      title: 'Sending ETH',
+      title: `Sending ${sendAsset}`,
+      asset: sendAsset,
       amountText: amountInput,
       recipientLabel: targetLabel,
-      subtitle: 'Waiting for confirmation...',
+      subtitle: 'Confirming on Solana Devnet...',
     });
+
     try {
-      const { publicClient, walletClient } = getOnlineClients();
-      const hash = await walletClient.sendTransaction({
-        to: targetAddr,
-        value: parsedVal,
-      });
-      await publicClient.waitForTransactionReceipt({ hash });
+      const conn = getSolanaConnection(SOLANA_RPC_URL);
+      const destPub = new PublicKey(targetAddr);
+      const tx = new Transaction();
+
+      if (sendAsset === 'SOL') {
+        tx.add(
+          SystemProgram.transfer({
+            fromPubkey: wallet.mainKeypair.publicKey,
+            toPubkey: destPub,
+            lamports: Number(parsedUnits),
+          })
+        );
+      } else {
+        const mint = new PublicKey(USDC_MINT_DEVNET);
+        const srcAta = getAssociatedTokenAddressSync(
+          mint,
+          wallet.mainKeypair.publicKey,
+          false,
+          TOKEN_PROGRAM_ID,
+          ASSOCIATED_TOKEN_PROGRAM_ID
+        );
+        const dstAta = getAssociatedTokenAddressSync(
+          mint,
+          destPub,
+          false,
+          TOKEN_PROGRAM_ID,
+          ASSOCIATED_TOKEN_PROGRAM_ID
+        );
+        tx.add(
+          createAssociatedTokenAccountIdempotentInstruction(
+            wallet.mainKeypair.publicKey,
+            dstAta,
+            destPub,
+            mint,
+            TOKEN_PROGRAM_ID,
+            ASSOCIATED_TOKEN_PROGRAM_ID
+          ),
+          createTransferCheckedInstruction(
+            srcAta,
+            mint,
+            dstAta,
+            wallet.mainKeypair.publicKey,
+            parsedUnits,
+            6,
+            [],
+            TOKEN_PROGRAM_ID
+          )
+        );
+      }
+
+      const latest = await conn.getLatestBlockhash('confirmed');
+      tx.recentBlockhash = latest.blockhash;
+      tx.feePayer = wallet.mainKeypair.publicKey;
+      tx.sign(wallet.mainKeypair);
+      const sig = await conn.sendRawTransaction(tx.serialize());
+      await conn.confirmTransaction(
+        { signature: sig, blockhash: latest.blockhash, lastValidBlockHeight: latest.lastValidBlockHeight },
+        'confirmed'
+      );
+
       setNotifications(
         addNotification({
           kind: 'sent',
-          title: `Sent ${amountInput} ETH`,
-          detail: `Delivered to ${targetLabel}.`,
+          title: `Sent ${amountInput} ${sendAsset}`,
+          detail: `To ${targetLabel}`,
         })
       );
       setTxModal({
         status: 'success',
         kind: 'send',
-        title: 'Transfer Confirmed',
+        title: `${sendAsset} Sent`,
+        asset: sendAsset,
         amountText: amountInput,
         recipientLabel: targetLabel,
-        subtitle: 'Settled on Robinhood Testnet.',
+        subtitle: 'Confirmed on Solana Devnet.',
       });
       refreshLiveState();
     } catch (err) {
@@ -733,49 +832,144 @@ export function MobileWalletExperience() {
     }
   };
 
-  const handleLockEthSubmit = async () => {
-    const valText = lockAmt.trim();
-    let parsed = 0n;
+  const handleLockOrUnlockSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!wallet || lockBusy) return;
+
+    const rawAmt = lockTab === 'lock' ? lockAmt : unlockAmt;
+    let parsedUnits = 0n;
     try {
-      parsed = parseEther(valText || '0');
-    } catch {
+      parsedUnits = parseAssetAmount(rawAmt || '0', lockAsset);
+    } catch (err) {
+      showError(err);
+      return;
+    }
+    if (parsedUnits <= 0n) {
       showError('Enter an amount greater than zero.');
       return;
     }
-    if (parsed <= 0n) {
-      showError('Enter an amount greater than zero.');
-      return;
-    }
+
+    const fromKeypair = lockTab === 'lock' ? wallet.mainKeypair : wallet.vaultKeypair;
+    const toPubkey =
+      lockTab === 'lock' ? wallet.vaultKeypair.publicKey : wallet.mainKeypair.publicKey;
+
     setLockBusy(true);
     setTxModal({
       status: 'pending',
-      kind: 'lock',
-      title: 'Locking ETH',
-      amountText: valText,
-      subtitle: 'Securing funds in Offline Vault...',
+      kind: lockTab,
+      title: lockTab === 'lock' ? 'Locking in Offline Vault' : 'Moving to Main Wallet',
+      asset: lockAsset,
+      amountText: rawAmt,
+      subtitle: 'Confirming on Solana Devnet...',
     });
+
     try {
-      const { publicClient, walletClient } = getOnlineClients();
-      const hash = await walletClient.writeContract({
-        address: getVaultAddress() as `0x${string}`,
-        abi: RELIC_VAULT_ABI,
-        functionName: 'deposit',
-        value: parsed,
-      });
-      await publicClient.waitForTransactionReceipt({ hash });
+      const conn = getSolanaConnection(SOLANA_RPC_URL);
+      const tx = new Transaction();
+
+      if (lockAsset === 'SOL') {
+        tx.add(
+          SystemProgram.transfer({
+            fromPubkey: fromKeypair.publicKey,
+            toPubkey,
+            lamports: Number(parsedUnits),
+          })
+        );
+      } else {
+        const mint = new PublicKey(USDC_MINT_DEVNET);
+        const srcAta = getAssociatedTokenAddressSync(
+          mint,
+          fromKeypair.publicKey,
+          false,
+          TOKEN_PROGRAM_ID,
+          ASSOCIATED_TOKEN_PROGRAM_ID
+        );
+        const dstAta = getAssociatedTokenAddressSync(
+          mint,
+          toPubkey,
+          false,
+          TOKEN_PROGRAM_ID,
+          ASSOCIATED_TOKEN_PROGRAM_ID
+        );
+        tx.add(
+          createAssociatedTokenAccountIdempotentInstruction(
+            wallet.mainKeypair.publicKey,
+            dstAta,
+            toPubkey,
+            mint,
+            TOKEN_PROGRAM_ID,
+            ASSOCIATED_TOKEN_PROGRAM_ID
+          ),
+          createTransferCheckedInstruction(
+            srcAta,
+            mint,
+            dstAta,
+            fromKeypair.publicKey,
+            parsedUnits,
+            6,
+            [],
+            TOKEN_PROGRAM_ID
+          )
+        );
+      }
+
+      const latest = await conn.getLatestBlockhash('confirmed');
+      tx.recentBlockhash = latest.blockhash;
+      tx.feePayer = wallet.mainKeypair.publicKey;
+      const signers =
+        fromKeypair.publicKey.toBase58() === wallet.mainKeypair.publicKey.toBase58()
+          ? [wallet.mainKeypair]
+          : [wallet.mainKeypair, wallet.vaultKeypair];
+      tx.sign(...signers);
+      const sig = await conn.sendRawTransaction(tx.serialize());
+      await conn.confirmTransaction(
+        { signature: sig, blockhash: latest.blockhash, lastValidBlockHeight: latest.lastValidBlockHeight },
+        'confirmed'
+      );
+
+      // Provision a Durable Nonce account on Lock if none exists yet so offline Relics carry atomic txs
+      if (lockTab === 'lock' && !getVaultNonceCache()?.nonceAccountAddress) {
+        try {
+          const nonceCreated = await createVaultDurableNonceAccount({
+            connection: conn,
+            payerKeypair: wallet.mainKeypair,
+            vaultKeypair: wallet.vaultKeypair,
+          });
+          saveVaultNonceCache({
+            nonceAccountAddress: nonceCreated.nonceAccountAddress,
+            durableNonceValue: nonceCreated.durableNonceValue,
+            updatedAt: Date.now(),
+          });
+          setHasDurableNonce(true);
+        } catch {
+          // Non-fatal: vault balance locked even if rent reserve skipped
+        }
+      }
+
       setNotifications(
         addNotification({
           kind: 'vault',
-          title: `Locked ${valText} ETH`,
-          detail: 'Ready for offline Relic transfers.',
+          title:
+            lockTab === 'lock'
+              ? `Locked ${rawAmt} ${lockAsset}`
+              : `Unlocked ${rawAmt} ${lockAsset}`,
+          detail:
+            lockTab === 'lock'
+              ? 'Moved into your Solana Offline Vault.'
+              : 'Returned to your Main Wallet.',
         })
       );
+
       setTxModal({
         status: 'success',
-        kind: 'lock',
-        title: 'Balance Locked',
-        amountText: valText,
-        subtitle: 'Ready to send Relics offline.',
+        kind: lockTab,
+        title: lockTab === 'lock' ? 'Balance Locked' : 'Moved to Main Wallet',
+        asset: lockAsset,
+        amountText: rawAmt,
+        subtitle:
+          lockTab === 'lock'
+            ? 'Ready to send Relics offline.'
+            : 'Available in your Main Wallet.',
       });
       refreshLiveState();
     } catch (err) {
@@ -804,47 +998,49 @@ export function MobileWalletExperience() {
       return;
     }
 
-    // Crack Stage 2 -> 3: Shatter open and claim!
     setCrackStage(3);
     const p = entry.payload;
-    const amtText = Number(formatEther(BigInt(p.voucher.amount))).toFixed(4);
+    const asset: RelicAsset = entry.asset || p.asset || 'SOL';
+    const amtText = formatAssetDisplay(BigInt(p.relic.amount), asset);
     setClaimingRelic(true);
+
     try {
-      const { publicClient, walletClient } = getOnlineClients();
-      const hash = await walletClient.writeContract({
-        address: p.vault as `0x${string}`,
-        abi: RELIC_VAULT_ABI,
-        functionName: 'redeem',
-        args: [
-          {
-            sender: p.voucher.sender,
-            receiver: p.voucher.receiver,
-            amount: BigInt(p.voucher.amount),
-            nonce: BigInt(p.voucher.nonce),
-            expiry: BigInt(p.voucher.expiry),
-          },
-          p.signature,
-        ],
+      const check = await verifyRelicOffline(p, {
+        expectedReceiver: wallet?.address || null,
       });
-      await publicClient.waitForTransactionReceipt({ hash });
+      if (!check.valid) {
+        throw new Error(check.reason || 'Invalid Relic');
+      }
+
+      if (!p.durableTxBase64) {
+        throw new Error('Waiting for sender nonce slot to settle on Solana Devnet.');
+      }
+
+      const conn = getSolanaConnection(SOLANA_RPC_URL);
+      const txBytes = Uint8Array.from(atob(p.durableTxBase64), (c) => c.charCodeAt(0));
+      const sig = await conn.sendRawTransaction(txBytes);
+      await conn.confirmTransaction(sig, 'confirmed');
+
       const updated = [...inbox];
-      updated[idx] = { ...entry, status: 'claimed', claimTx: hash };
+      updated[idx] = { ...entry, status: 'claimed', claimTx: sig };
       saveInbox(updated);
       setInbox(updated);
-      void markServerRelicClaimed(entry.id, hash);
+      void markServerRelicClaimed(entry.id, sig);
 
+      setRevealedAsset(asset);
       setRevealedAmountText(amtText);
       setNotifications(
         addNotification({
           kind: 'received',
-          title: `Received +${amtText} ETH`,
-          detail: 'Claimed into your wallet.',
+          title: `Received +${amtText} ${asset}`,
+          detail: 'Claimed into your Solana wallet.',
         })
       );
       setTxModal({
         status: 'success',
         kind: 'claim',
         title: 'Relic Claimed',
+        asset,
         amountText: amtText,
         subtitle: 'Added directly to your balance.',
       });
@@ -857,89 +1053,25 @@ export function MobileWalletExperience() {
     }
   };
 
-  const handleRequestWithdraw = async (e: React.FormEvent) => {
-    e.preventDefault();
-    let parsed = 0n;
+  const handleRequestAirdrop = async () => {
+    if (!wallet || airdropBusy) return;
+    setAirdropBusy(true);
     try {
-      parsed = parseEther(withdrawAmt.trim() || '0');
-    } catch {
-      showError('Enter an amount greater than zero.');
-      return;
-    }
-    if (parsed <= 0n) {
-      showError('Enter an amount greater than zero.');
-      return;
-    }
-    const amtLabel = withdrawAmt.trim();
-    setLockBusy(true);
-    setTxModal({
-      status: 'pending',
-      kind: 'unlock',
-      title: 'Starting Unlock',
-      amountText: amtLabel,
-      subtitle: 'Preparing 2-minute safety exit...',
-    });
-    try {
-      const { publicClient, walletClient } = getOnlineClients();
-      const hash = await walletClient.writeContract({
-        address: getVaultAddress() as `0x${string}`,
-        abi: RELIC_VAULT_ABI,
-        functionName: 'requestWithdraw',
-        args: [parsed],
-      });
-      await publicClient.waitForTransactionReceipt({ hash });
-      setWithdrawAmt('');
-      setTxModal({
-        status: 'success',
-        kind: 'unlock',
-        title: 'Unlock Started',
-        amountText: amtLabel,
-        subtitle: 'Withdraw after the 2-minute safety wait.',
-      });
-      refreshLiveState();
-    } catch (err) {
-      setTxModal(null);
-      showError(err);
-    } finally {
-      setLockBusy(false);
-    }
-  };
-
-  const handleExecuteWithdraw = async () => {
-    setLockBusy(true);
-    setTxModal({
-      status: 'pending',
-      kind: 'withdraw',
-      title: 'Withdrawing ETH',
-      subtitle: 'Moving unlocked funds to Main Wallet...',
-    });
-    try {
-      const { publicClient, walletClient } = getOnlineClients();
-      const hash = await walletClient.writeContract({
-        address: getVaultAddress() as `0x${string}`,
-        abi: RELIC_VAULT_ABI,
-        functionName: 'executeWithdraw',
-      });
-      await publicClient.waitForTransactionReceipt({ hash });
+      const conn = getSolanaConnection(SOLANA_RPC_URL);
+      const sig = await conn.requestAirdrop(wallet.mainKeypair.publicKey, LAMPORTS_PER_SOL);
+      await conn.confirmTransaction(sig, 'confirmed');
       setNotifications(
         addNotification({
-          kind: 'vault',
-          title: 'Vault ETH withdrawn',
-          detail: 'Unlocked ETH returned to Main Wallet.',
+          kind: 'received',
+          title: 'Received +1.000 SOL',
+          detail: 'Devnet airdrop confirmed.',
         })
       );
-      setTxModal({
-        status: 'success',
-        kind: 'withdraw',
-        title: 'Withdrawal Complete',
-        subtitle: 'ETH moved back to your Main Wallet.',
-      });
       refreshLiveState();
     } catch (err) {
-      setTxModal(null);
       showError(err);
     } finally {
-      setLockBusy(false);
+      setAirdropBusy(false);
     }
   };
 
@@ -947,36 +1079,61 @@ export function MobileWalletExperience() {
     return <div className="min-h-screen bg-[#faf8f5]" />;
   }
 
-  const formatEthBalance = (wei: bigint): string => {
-    if (wei <= 0n) return '0.000';
-    const num = Number(formatEther(wei));
-    if (num < 0.0001) return '<0.0001';
-    const fixed4 = num.toFixed(4);
-    return fixed4.endsWith('0') ? num.toFixed(3) : fixed4;
-  };
+  const mainSolText = hasLoadedBalances ? formatAssetDisplay(mainSolLamports, 'SOL') : '0.000';
+  const vaultSolText = hasLoadedBalances ? formatAssetDisplay(vaultSolLamports, 'SOL') : '0.000';
+  const totalSolText = hasLoadedBalances
+    ? formatAssetDisplay(mainSolLamports + vaultSolLamports, 'SOL')
+    : '0.000';
 
-  const totalEthText = hasLoadedBalances ? formatEthBalance(eoaWei + vaultWei) : '0.000';
-  const eoaText = hasLoadedBalances ? formatEthBalance(eoaWei) : '0.000';
-  const vaultText = hasLoadedBalances ? formatEthBalance(vaultWei) : '0.000';
+  const mainUsdcText = hasLoadedBalances ? formatAssetDisplay(mainUsdcUnits, 'USDC') : '0.00';
+  const vaultUsdcText = hasLoadedBalances ? formatAssetDisplay(vaultUsdcUnits, 'USDC') : '0.00';
+  const totalUsdcText = hasLoadedBalances
+    ? formatAssetDisplay(mainUsdcUnits + vaultUsdcUnits, 'USDC')
+    : '0.00';
+
+  const activeTotalText = activeAsset === 'USDC' ? totalUsdcText : totalSolText;
+  const activeMainText = activeAsset === 'USDC' ? mainUsdcText : mainSolText;
+  const activeVaultText = activeAsset === 'USDC' ? vaultUsdcText : vaultSolText;
+
   const pendingRelics = inbox.filter((i) => i.status === 'pending');
-  const pendingInboxWei = pendingRelics.reduce(
-    (acc, i) => acc + BigInt(i.payload.voucher.amount),
-    0n
-  );
-  const pendingEthText = formatEthBalance(pendingInboxWei);
+  const pendingActiveUnits = pendingRelics
+    .filter((i) => (i.asset || i.payload.asset || 'SOL') === activeAsset)
+    .reduce((acc, i) => acc + BigInt(i.payload.relic.amount), 0n);
+  const pendingActiveText = formatAssetDisplay(pendingActiveUnits, activeAsset);
 
-  // Live Balance Graph data (updated both online & offline via IndexedDB snapshots + pending activity)
-  const liveTotalNum = Number(formatEther(eoaWei + vaultWei));
-  const liveVaultNum = Number(formatEther(vaultWei));
+  const liveTotalNum =
+    activeAsset === 'USDC'
+      ? Number(mainUsdcUnits + vaultUsdcUnits) / 1e6
+      : Number(mainSolLamports + vaultSolLamports) / 1e9;
+  const liveVaultNum =
+    activeAsset === 'USDC' ? Number(vaultUsdcUnits) / 1e6 : Number(vaultSolLamports) / 1e9;
+
   const effectiveSeries =
     balanceHistory.length >= 2
       ? balanceHistory
       : [
-          { time: Date.now() - 3600_000, totalEth: liveTotalNum, vaultEth: liveVaultNum },
-          { time: Date.now(), totalEth: liveTotalNum, vaultEth: liveVaultNum },
+          {
+            time: Date.now() - 3600_000,
+            totalSol: Number(mainSolLamports + vaultSolLamports) / 1e9,
+            vaultSol: Number(vaultSolLamports) / 1e9,
+            totalUsdc: Number(mainUsdcUnits + vaultUsdcUnits) / 1e6,
+            vaultUsdc: Number(vaultUsdcUnits) / 1e6,
+          },
+          {
+            time: Date.now(),
+            totalSol: Number(mainSolLamports + vaultSolLamports) / 1e9,
+            vaultSol: Number(vaultSolLamports) / 1e9,
+            totalUsdc: Number(mainUsdcUnits + vaultUsdcUnits) / 1e6,
+            vaultUsdc: Number(vaultUsdcUnits) / 1e6,
+          },
         ];
-  const totalSeries = effectiveSeries.map((p) => p.totalEth);
-  const vaultSeries = effectiveSeries.map((p) => p.vaultEth);
+
+  const totalSeries = effectiveSeries.map((p) =>
+    activeAsset === 'USDC' ? p.totalUsdc : p.totalSol
+  );
+  const vaultSeries = effectiveSeries.map((p) =>
+    activeAsset === 'USDC' ? p.vaultUsdc : p.vaultSol
+  );
   const homeTotalPath = buildCurvePath(totalSeries, 140, 42, 7);
   const homeVaultPath = buildCurvePath(vaultSeries, 140, 42, 9);
   const analyticsTotalPath = buildCurvePath(totalSeries, 320, 112, 18);
@@ -1006,27 +1163,35 @@ export function MobileWalletExperience() {
   const activeMarkerY = Math.round(112 - 18 - activePointNorm * (112 - 36));
 
   const combinedHistory = [
-    ...inbox.map((entry, idx) => ({
-      kind: 'received' as const,
-      id: `in-${idx}`,
-      title: entry.status === 'claimed' ? 'Received ETH' : entry.relicName || 'Incoming Relic',
-      subtitle: entry.status === 'claimed' ? 'Settled' : 'Tap to open Relic',
-      amount: Number(formatEther(BigInt(entry.payload.voucher.amount))).toFixed(4),
-      time: entry.acceptedAt,
-      status: entry.status,
-      relicIdx: idx,
-    })),
-    ...sentList.map((entry, idx) => ({
-      kind: 'sent' as const,
-      id: `out-${idx}`,
-      title: entry.relicName || 'Sent Relic',
-      subtitle: entry.receiverUsername
-        ? `To @${entry.receiverUsername}`
-        : `To ${shortAddr(entry.payload.voucher.receiver)}`,
-      amount: Number(formatEther(BigInt(entry.payload.voucher.amount))).toFixed(4),
-      time: entry.createdAt,
-      status: entry.status || 'pending',
-    })),
+    ...inbox.map((entry, idx) => {
+      const a: RelicAsset = entry.asset || entry.payload.asset || 'SOL';
+      return {
+        kind: 'received' as const,
+        id: `in-${idx}`,
+        asset: a,
+        title: entry.status === 'claimed' ? `Received ${a}` : entry.relicName || 'Incoming Relic',
+        subtitle: entry.status === 'claimed' ? 'Settled' : 'Tap to open Relic',
+        amount: formatAssetDisplay(BigInt(entry.payload.relic.amount), a),
+        time: entry.acceptedAt,
+        status: entry.status,
+        relicIdx: idx,
+      };
+    }),
+    ...sentList.map((entry, idx) => {
+      const a: RelicAsset = entry.asset || entry.payload.asset || 'SOL';
+      return {
+        kind: 'sent' as const,
+        id: `out-${idx}`,
+        asset: a,
+        title: entry.relicName || 'Sent Relic',
+        subtitle: entry.receiverUsername
+          ? `To @${entry.receiverUsername}`
+          : `To ${shortAddr(entry.payload.relic.receiver)}`,
+        amount: formatAssetDisplay(BigInt(entry.payload.relic.amount), a),
+        time: entry.createdAt,
+        status: entry.status || 'pending',
+      };
+    }),
   ].sort((a, b) => b.time - a.time);
 
   return (
@@ -1037,7 +1202,7 @@ export function MobileWalletExperience() {
           : 'min-h-dvh bg-[#efe8df] md:flex md:items-center md:justify-center md:p-6'
       }
     >
-      {/* Desktop Mobile-Exclusive Restriction Screen */}
+      {/* Desktop Mobile-Only Gate */}
       {!isMobileView && (
         <aside className="mx-auto w-full max-w-[440px] px-4">
           <div className="overflow-hidden rounded-[28px] border border-[#e6ded4] bg-white text-center">
@@ -1061,7 +1226,7 @@ export function MobileWalletExperience() {
                 Restricted to mobile devices
               </h1>
               <p className="mt-2 text-[13.5px] leading-relaxed text-[#6b5e54]">
-                The Relic wallet experience is built exclusively for phones. Open this page on your mobile browser to access your wallet and crack Relics.
+                The Relic Solana wallet is built exclusively for phones. Open this page on your mobile browser to send SOL and USDC Relics.
               </p>
 
               <div className="mt-5 flex flex-col gap-2.5 sm:flex-row">
@@ -1098,8 +1263,8 @@ export function MobileWalletExperience() {
           <TopErrorToast message={topError} onClose={() => setTopError(null)} />
           <CenterTxModal modal={txModal} onClose={() => setTxModal(null)} />
 
-          <div
-            className="fixed inset-0 z-10 flex w-full flex-col overflow-hidden overscroll-none text-[#14100e]"
+          <main
+            className="relative flex h-dvh w-full flex-col overflow-hidden text-[#14100e]"
             style={{
               background:
                 'radial-gradient(circle at 18% 10%, #dde6ec 0%, transparent 44%), radial-gradient(circle at 92% 48%, #ebd5b7 0%, transparent 50%), radial-gradient(circle at 10% 88%, #e4e8ea 0%, transparent 46%), #faf8f5',
@@ -1111,7 +1276,7 @@ export function MobileWalletExperience() {
                   <Link
                     href="/"
                     aria-label="Back to overview"
-                    className="flex h-9 w-9 items-center justify-center rounded-full border border-white/80 bg-white/75 text-[#4a3022] shadow-xs backdrop-blur-md"
+                    className="flex h-9 w-9 items-center justify-center rounded-full border border-white/80 bg-white/75 text-[#4a3022] backdrop-blur-md"
                   >
                     <ChevronLeft className="h-4 w-4" />
                   </Link>
@@ -1130,21 +1295,19 @@ export function MobileWalletExperience() {
                     <div className="flex h-9 w-9 items-center justify-start">
                       <RelicLogo className="h-8 w-8" />
                     </div>
-                    <div className="text-[13.5px] font-semibold text-[#14100e]">
-                      Welcome
-                    </div>
+                    <div className="text-[13.5px] font-semibold text-[#14100e]">Welcome</div>
                     <div className="h-9 w-9" />
                   </header>
 
                   <div className="mt-10 text-center">
-                    <div className="mx-auto mb-4 flex h-16 w-16 items-center justify-center rounded-[20px] border border-white/85 bg-white/80 shadow-sm">
+                    <div className="mx-auto mb-4 flex h-16 w-16 items-center justify-center rounded-[20px] border border-white/85 bg-white/80">
                       <RelicCrystalNavIcon className="h-8 w-8" />
                     </div>
                     <h2 className="text-[1.45rem] font-bold tracking-[-0.03em] text-[#14100e]">
                       Choose your username
                     </h2>
                     <p className="mt-1.5 text-[13px] text-[#6b5e54]">
-                      Set a unique handle before continuing so friends can send Relics to you cleanly.
+                      Set a unique handle before continuing so friends can send SOL &amp; USDC Relics to you cleanly.
                     </p>
                   </div>
 
@@ -1188,7 +1351,7 @@ export function MobileWalletExperience() {
                 {/* ==================== SCREEN 1: HOME ==================== */}
                 {screen === 'home' && (
                   <div className="flex-1 overflow-y-auto overscroll-contain px-4 pb-[max(1.5rem,env(safe-area-inset-bottom))] pt-4">
-                    {/* Top Bar: Extreme-Left Raw Logo + Centered Welcome + Right Settings & Bell */}
+                    {/* Top Bar */}
                     <header className="flex h-11 shrink-0 items-center justify-between">
                       <Link
                         href="/"
@@ -1211,7 +1374,7 @@ export function MobileWalletExperience() {
                           type="button"
                           aria-label="Settings"
                           onClick={openSettingsSheet}
-                          className="flex h-9 w-9 items-center justify-center rounded-full border border-white/80 bg-white/75 shadow-xs backdrop-blur-md transition active:scale-95"
+                          className="flex h-9 w-9 items-center justify-center rounded-full border border-white/80 bg-white/75 backdrop-blur-md transition active:scale-95"
                         >
                           <RelicGearIcon className="h-4.5 w-4.5" />
                         </button>
@@ -1221,7 +1384,7 @@ export function MobileWalletExperience() {
                           type="button"
                           aria-label="Notifications"
                           onClick={openNotificationsSheet}
-                          className="relative flex h-9 w-9 items-center justify-center rounded-full border border-white/80 bg-white/75 shadow-xs backdrop-blur-md transition active:scale-95"
+                          className="relative flex h-9 w-9 items-center justify-center rounded-full border border-white/80 bg-white/75 backdrop-blur-md transition active:scale-95"
                         >
                           <RelicBellSolidIcon className="h-4.5 w-4.5" />
                           {notifications.some((n) => !n.read) && (
@@ -1231,7 +1394,7 @@ export function MobileWalletExperience() {
                       </div>
                     </header>
 
-                    {/* Unified Balance Card */}
+                    {/* Frosted Balance Card (SOL + USDC) */}
                     <div
                       role="button"
                       tabIndex={0}
@@ -1239,17 +1402,39 @@ export function MobileWalletExperience() {
                       onKeyDown={(e) => {
                         if (e.key === 'Enter' || e.key === ' ') setScreen('balance');
                       }}
-                      className="mt-4 flex cursor-pointer items-center justify-between gap-3 rounded-[26px] border border-white/85 bg-white/75 px-5 py-5 shadow-[0_12px_32px_rgba(28,23,20,0.06)] backdrop-blur-xl transition active:scale-[0.99]"
+                      className="mt-4 flex cursor-pointer items-center justify-between gap-3 rounded-[26px] border border-white/85 bg-white/75 px-5 py-5 backdrop-blur-xl transition active:scale-[0.99]"
                     >
                       <div className="min-w-0">
-                        <div className="text-[12px] font-semibold text-[#7c6a5e]">Balance</div>
+                        <div className="flex items-center gap-2">
+                          <span className="text-[12px] font-semibold text-[#7c6a5e]">Balance</span>
+                          <div
+                            className="inline-flex rounded-full border border-[#e6ded4] bg-white/80 p-0.5"
+                            onClick={(e) => e.stopPropagation()}
+                          >
+                            {(['SOL', 'USDC'] as RelicAsset[]).map((a) => (
+                              <button
+                                key={a}
+                                id={`btn-home-asset-${a.toLowerCase()}`}
+                                type="button"
+                                onClick={() => setActiveAsset(a)}
+                                className={`rounded-full px-2 py-0.5 text-[10px] font-bold transition ${
+                                  activeAsset === a
+                                    ? 'bg-[#593a29] text-white'
+                                    : 'text-[#7c6a5e]'
+                                }`}
+                              >
+                                {a}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
 
                         <div
                           id="home-total-balance"
                           className="mt-2 flex items-center gap-1.5 text-[2.05rem] font-bold leading-none tracking-[-0.04em] tabular-nums text-[#14100e]"
                         >
-                          <EthSymbol className="h-6 w-6 shrink-0 text-[#593a29]" />
-                          <span>{totalEthText}</span>
+                          <AssetSymbol asset={activeAsset} className="h-6 w-6 shrink-0 text-[#593a29]" />
+                          <span>{activeTotalText}</span>
                         </div>
 
                         <button
@@ -1257,19 +1442,17 @@ export function MobileWalletExperience() {
                           onClick={async (e) => {
                             e.stopPropagation();
                             if (!wallet) return;
-                            const ok = await copyTextSafe(wallet.account.address);
+                            const ok = await copyTextSafe(wallet.address);
                             if (!ok) {
-                              window.prompt('Copy wallet address:', wallet.account.address);
+                              window.prompt('Copy wallet address:', wallet.address);
                               return;
                             }
                             setCopiedAddr(true);
                             setTimeout(() => setCopiedAddr(false), 1200);
                           }}
-                          className="mt-2.5 inline-flex items-center gap-1.5 rounded-full bg-white/90 px-2.5 py-1 font-mono-code text-[11px] font-medium text-[#6b5e54] shadow-xs"
+                          className="mt-2.5 inline-flex items-center gap-1.5 rounded-full bg-white/90 px-2.5 py-1 font-mono-code text-[11px] font-medium text-[#6b5e54]"
                         >
-                          <span id="wallet-address">
-                            {wallet ? shortAddr(wallet.account.address) : ''}
-                          </span>
+                          <span id="wallet-address">{shortAddr(wallet?.address || '')}</span>
                           {copiedAddr ? (
                             <Check className="h-3 w-3 text-[#593a29]" />
                           ) : (
@@ -1300,17 +1483,18 @@ export function MobileWalletExperience() {
                       </div>
                     </div>
 
-                    {/* 4-Button Action Row: Send | Lock | Receive | Relics */}
+                    {/* 4-Button Action Row */}
                     <div className="mt-4 grid grid-cols-4 items-center gap-2">
                       <button
                         id="btn-home-send"
                         type="button"
                         onClick={() => {
-                          setAmountInput('0.000');
+                          setSendAsset(activeAsset);
+                          setAmountInput(activeAsset === 'USDC' ? '0.00' : '0.000');
                           setAmountPristine(true);
                           setScreen('send');
                         }}
-                        className="flex flex-col items-center justify-center gap-1.5 rounded-[20px] border border-white/85 bg-white/75 py-3 text-[12px] font-semibold text-[#14100e] shadow-xs backdrop-blur-md transition active:scale-[0.98]"
+                        className="flex flex-col items-center justify-center gap-1.5 rounded-[20px] border border-white/85 bg-white/75 py-3 text-[12px] font-semibold text-[#14100e] backdrop-blur-md transition active:scale-[0.98]"
                       >
                         <RelicSendIcon className="h-5 w-5" />
                         <span>Send</span>
@@ -1320,10 +1504,11 @@ export function MobileWalletExperience() {
                         id="btn-home-lock"
                         type="button"
                         onClick={() => {
+                          setLockAsset(activeAsset);
                           setLockTab('lock');
                           setScreen('lock');
                         }}
-                        className="flex flex-col items-center justify-center gap-1.5 rounded-[20px] border border-white/85 bg-white/75 py-3 text-[12px] font-semibold text-[#14100e] shadow-xs backdrop-blur-md transition active:scale-[0.98]"
+                        className="flex flex-col items-center justify-center gap-1.5 rounded-[20px] border border-white/85 bg-white/75 py-3 text-[12px] font-semibold text-[#14100e] backdrop-blur-md transition active:scale-[0.98]"
                       >
                         <RelicLockIcon className="h-5 w-5" />
                         <span>Lock</span>
@@ -1333,7 +1518,7 @@ export function MobileWalletExperience() {
                         id="btn-home-receive"
                         type="button"
                         onClick={() => setScreen('receive')}
-                        className="flex flex-col items-center justify-center gap-1.5 rounded-[20px] border border-white/85 bg-white/75 py-3 text-[12px] font-semibold text-[#14100e] shadow-xs backdrop-blur-md transition active:scale-[0.98]"
+                        className="flex flex-col items-center justify-center gap-1.5 rounded-[20px] border border-white/85 bg-white/75 py-3 text-[12px] font-semibold text-[#14100e] backdrop-blur-md transition active:scale-[0.98]"
                       >
                         <RelicReceiveIcon className="h-5 w-5" />
                         <span>Receive</span>
@@ -1349,7 +1534,7 @@ export function MobileWalletExperience() {
                           setScreen('relics');
                           void refreshLiveState();
                         }}
-                        className="relative flex flex-col items-center justify-center gap-1.5 rounded-[20px] border border-white/85 bg-white/75 py-3 text-[12px] font-semibold text-[#14100e] shadow-xs backdrop-blur-md transition active:scale-[0.98]"
+                        className="relative flex flex-col items-center justify-center gap-1.5 rounded-[20px] border border-white/85 bg-white/75 py-3 text-[12px] font-semibold text-[#14100e] backdrop-blur-md transition active:scale-[0.98]"
                       >
                         <RelicCrystalNavIcon className="h-5 w-5" />
                         <span>Relics</span>
@@ -1368,27 +1553,32 @@ export function MobileWalletExperience() {
                       </span>
                     </div>
 
-                    {/* Clean Recent History Rows (Frosted Stone Badges + Custom Icons, zero green/canvas) */}
-                    <div className="mt-3 space-y-2">
+                    {/* Frosted Activity List */}
+                    <div className="mt-3 space-y-2.5">
                       {combinedHistory.length === 0 ? (
-                        <div className="rounded-[20px] border border-white/85 bg-white/75 px-4 py-4 text-center text-[12px] text-[#7c6a5e] backdrop-blur-md">
-                          No activity yet. Tap <strong>Lock</strong> to add funds or <strong>Send</strong> to send a Relic.
+                        <div className="rounded-[22px] border border-white/80 bg-white/65 px-4 py-6 text-center backdrop-blur-md">
+                          <p className="text-[12.5px] font-medium text-[#6b5e54]">
+                            No activity yet. Tap <span className="font-semibold text-[#14100e]">Lock</span> to add SOL or USDC or{' '}
+                            <span className="font-semibold text-[#14100e]">Send</span> to transfer.
+                          </p>
                         </div>
                       ) : (
-                        combinedHistory.slice(0, 4).map((item) => (
+                        combinedHistory.slice(0, 8).map((item) => (
                           <div
                             key={item.id}
+                            role={item.kind === 'received' && item.status === 'pending' ? 'button' : undefined}
+                            tabIndex={item.kind === 'received' && item.status === 'pending' ? 0 : undefined}
                             onClick={() => {
-                              if (item.kind === 'received' && item.status === 'pending') {
+                              if (item.kind === 'received' && typeof item.relicIdx === 'number') {
                                 setActiveRelicIndex(item.relicIdx);
                                 setCrackStage(0);
                                 setRevealedAmountText(null);
                                 setScreen('relics');
                               }
                             }}
-                            className="flex cursor-pointer items-center justify-between rounded-[20px] border border-white/85 bg-white/75 px-3.5 py-2.5 shadow-xs backdrop-blur-md"
+                            className="flex cursor-pointer items-center justify-between rounded-[20px] border border-white/85 bg-white/75 px-3.5 py-2.5 backdrop-blur-md"
                           >
-                            <div className="flex items-center gap-3">
+                            <div className="flex min-w-0 items-center gap-3">
                               <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[12px] border border-[#e6ded4] bg-[#f8f5f1]">
                                 {item.kind === 'received' ? (
                                   <ActivityReceivedStoneIcon className="h-5 w-5" />
@@ -1396,30 +1586,24 @@ export function MobileWalletExperience() {
                                   <ActivitySentStoneIcon className="h-5 w-5" />
                                 )}
                               </div>
-                              <div>
-                                <div className="text-[13.5px] font-semibold text-[#14100e]">
+                              <div className="min-w-0">
+                                <div className="truncate text-[13.5px] font-semibold text-[#14100e]">
                                   {item.title}
                                 </div>
-                                <div className="text-[10.5px] text-[#8d7d71]">
-                                  {item.kind === 'received' && item.status === 'pending'
-                                    ? item.subtitle
-                                    : `${formatShortTime(item.time)} · ${item.subtitle}`}
+                                <div className="truncate text-[11px] text-[#7c6a5e]">
+                                  {formatShortTime(item.time)} · {item.subtitle}
                                 </div>
                               </div>
                             </div>
 
-                            <div className="text-right">
-                              <div className="inline-flex items-center gap-1 text-[13.5px] font-bold tabular-nums text-[#14100e]">
-                                <span>
-                                  {item.kind === 'received' ? '+' : '-'}
-                                  {item.amount}
-                                </span>
-                                <EthSymbol className="h-3.5 w-3.5 text-[#593a29]" />
+                            <div className="shrink-0 text-right">
+                              <div className="inline-flex items-center gap-1 text-[13px] font-bold tabular-nums text-[#14100e]">
+                                <span>{item.kind === 'received' ? '+' : '-'}</span>
+                                <span>{item.amount}</span>
+                                <AssetSymbol asset={item.asset} className="h-3 w-3 text-[#593a29]" />
                               </div>
-                              <div className="text-[10px] font-medium text-[#7c6a5e]">
-                                {item.kind === 'received' && item.status === 'pending'
-                                  ? 'Pending'
-                                  : 'Done'}
+                              <div className="text-[10.5px] font-semibold text-[#7a543e]">
+                                {item.status === 'pending' ? 'Pending' : 'Done'}
                               </div>
                             </div>
                           </div>
@@ -1447,15 +1631,33 @@ export function MobileWalletExperience() {
                       </div>
                     </header>
 
-                    <div className="mt-5 text-center">
+                    {/* Asset Selector */}
+                    <div className="mt-4 flex justify-center">
+                      <div className="inline-flex rounded-full border border-[#e6ded4] bg-white/80 p-1">
+                        {(['SOL', 'USDC'] as RelicAsset[]).map((a) => (
+                          <button
+                            key={a}
+                            type="button"
+                            onClick={() => setActiveAsset(a)}
+                            className={`rounded-full px-4 py-1 text-[11.5px] font-bold transition ${
+                              activeAsset === a ? ROCK_BTN : 'text-[#6b5e54]'
+                            }`}
+                          >
+                            {a}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div className="mt-4 text-center">
                       <div className="inline-flex items-center justify-center gap-2 text-[2.3rem] font-bold leading-none tracking-[-0.04em] tabular-nums text-[#14100e]">
-                        <EthSymbol className="h-7 w-7 text-[#593a29]" />
-                        <span>{totalEthText}</span>
+                        <AssetSymbol asset={activeAsset} className="h-7 w-7 text-[#593a29]" />
+                        <span>{activeTotalText}</span>
                       </div>
                       <div className="mt-2 flex justify-center">
                         <span className="inline-flex items-center gap-1 rounded-full bg-[#eed8b8] px-3 py-0.5 text-[11px] font-semibold text-[#5c3d2c]">
-                          <EthSymbol className="h-3 w-3" />
-                          <span>{vaultText} locked offline</span>
+                          <AssetSymbol asset={activeAsset} className="h-3 w-3" />
+                          <span>{activeVaultText} locked offline</span>
                         </span>
                       </div>
                     </div>
@@ -1493,8 +1695,8 @@ export function MobileWalletExperience() {
                       </svg>
 
                       <span className="absolute right-3 top-1 inline-flex items-center gap-1 rounded-lg bg-[#593a29] px-2.5 py-0.5 font-mono-code text-[10px] font-semibold text-white">
-                        <EthSymbol className="h-2.5 w-2.5" />
-                        {totalEthText}
+                        <AssetSymbol asset={activeAsset} className="h-2.5 w-2.5" />
+                        {activeTotalText}
                       </span>
 
                       <div className="mt-2 grid grid-cols-7 text-center text-[10px] text-[#7c6a5e]">
@@ -1507,45 +1709,46 @@ export function MobileWalletExperience() {
                       </div>
 
                       <div className="mt-2.5 flex justify-center">
-                        <span className="rounded-full bg-white/90 px-3.5 py-0.5 text-[10.5px] font-semibold text-[#52463e] shadow-xs">
+                        <span className="rounded-full bg-white/90 px-3.5 py-0.5 text-[10.5px] font-semibold text-[#52463e]">
                           {isOnline ? 'Live Balance' : 'Offline Snapshot'}
                         </span>
                       </div>
                     </div>
 
-                    {/* Asset Rows (Consistent Relic Branding, Custom Icons) */}
                     <div className="mt-4 space-y-2.5">
                       <button
                         type="button"
                         onClick={() => {
-                          setAmountInput('0.000');
+                          setSendAsset(activeAsset);
+                          setAmountInput(activeAsset === 'USDC' ? '0.00' : '0.000');
                           setAmountPristine(true);
                           setScreen('send');
                         }}
-                        className="flex w-full items-center justify-between rounded-[20px] border border-white/85 bg-white/75 px-4 py-3 text-left shadow-xs backdrop-blur-md"
+                        className="flex w-full items-center justify-between rounded-[20px] border border-white/85 bg-white/75 px-4 py-3 text-left backdrop-blur-md"
                       >
                         <div className="flex items-center gap-3">
                           <div className="flex h-9 w-9 items-center justify-center rounded-full bg-[#f3ede6] text-[#593a29]">
-                            <EthSymbol className="h-4.5 w-4.5" />
+                            <AssetSymbol asset={activeAsset} className="h-4.5 w-4.5" />
                           </div>
                           <div>
-                            <div className="text-[13.5px] font-semibold">Spendable Balance</div>
+                            <div className="text-[13.5px] font-semibold">Spendable {activeAsset}</div>
                             <div className="text-[11px] text-[#8d7d71]">Ready to send or lock</div>
                           </div>
                         </div>
                         <div className="inline-flex items-center gap-1 text-[14px] font-bold tabular-nums">
-                          <EthSymbol className="h-3.5 w-3.5 text-[#593a29]" />
-                          <span>{eoaText}</span>
+                          <AssetSymbol asset={activeAsset} className="h-3.5 w-3.5 text-[#593a29]" />
+                          <span>{activeMainText}</span>
                         </div>
                       </button>
 
                       <button
                         type="button"
                         onClick={() => {
+                          setLockAsset(activeAsset);
                           setLockTab('unlock');
                           setScreen('lock');
                         }}
-                        className="flex w-full items-center justify-between rounded-[20px] border border-white/85 bg-white/75 px-4 py-3 text-left shadow-xs backdrop-blur-md"
+                        className="flex w-full items-center justify-between rounded-[20px] border border-white/85 bg-white/75 px-4 py-3 text-left backdrop-blur-md"
                       >
                         <div className="flex items-center gap-3">
                           <div className="flex h-9 w-9 items-center justify-center rounded-full bg-[#7a543e]/15 p-2">
@@ -1557,15 +1760,15 @@ export function MobileWalletExperience() {
                           </div>
                         </div>
                         <div className="inline-flex items-center gap-1 text-[14px] font-bold tabular-nums text-[#593a29]">
-                          <EthSymbol className="h-3.5 w-3.5" />
-                          <span>{vaultText}</span>
+                          <AssetSymbol asset={activeAsset} className="h-3.5 w-3.5" />
+                          <span>{activeVaultText}</span>
                         </div>
                       </button>
 
                       <button
                         type="button"
                         onClick={() => setScreen('relics')}
-                        className="flex w-full items-center justify-between rounded-[20px] border border-white/85 bg-white/75 px-4 py-3 text-left shadow-xs backdrop-blur-md"
+                        className="flex w-full items-center justify-between rounded-[20px] border border-white/85 bg-white/75 px-4 py-3 text-left backdrop-blur-md"
                       >
                         <div className="flex items-center gap-3">
                           <div className="flex h-9 w-9 items-center justify-center rounded-full bg-[#f3ede6]">
@@ -1577,8 +1780,8 @@ export function MobileWalletExperience() {
                           </div>
                         </div>
                         <div className="inline-flex items-center gap-1 text-[14px] font-bold tabular-nums">
-                          <span>+{pendingEthText}</span>
-                          <EthSymbol className="h-3.5 w-3.5 text-[#593a29]" />
+                          <span>+{pendingActiveText}</span>
+                          <AssetSymbol asset={activeAsset} className="h-3.5 w-3.5 text-[#593a29]" />
                         </div>
                       </button>
                     </div>
@@ -1604,28 +1807,52 @@ export function MobileWalletExperience() {
                         </div>
                       </header>
 
-                      {/* Frosted Amount Card */}
-                      <div className="mt-4 flex items-center justify-between rounded-[24px] border border-white/85 bg-white/70 px-5 py-4 shadow-xs backdrop-blur-xl">
-                        <div className="flex items-center gap-1.5">
-                          <EthSymbol className="h-5 w-5 text-[#593a29]" />
+                      {/* Frosted Amount Card with SOL / USDC Asset Selector */}
+                      <div className="mt-4 rounded-[24px] border border-white/85 bg-white/70 px-5 py-4 backdrop-blur-xl">
+                        <div className="mb-2.5 flex items-center justify-between">
+                          <div className="inline-flex rounded-full border border-[#e6ded4] bg-white/85 p-0.5">
+                            {(['SOL', 'USDC'] as RelicAsset[]).map((a) => (
+                              <button
+                                key={a}
+                                id={`btn-send-asset-${a.toLowerCase()}`}
+                                type="button"
+                                onClick={() => {
+                                  setSendAsset(a);
+                                  if (amountPristine) {
+                                    setAmountInput(a === 'USDC' ? '0.00' : '0.000');
+                                  }
+                                }}
+                                className={`inline-flex items-center gap-1 rounded-full px-3 py-1 text-[11px] font-bold transition ${
+                                  sendAsset === a ? ROCK_BTN : 'text-[#6b5e54]'
+                                }`}
+                              >
+                                <AssetSymbol asset={a} className="h-3 w-3" />
+                                <span>{a}</span>
+                              </button>
+                            ))}
+                          </div>
+                          <button
+                            type="button"
+                            onClick={handleMaxPress}
+                            className="rounded-xl bg-white px-3 py-1 text-[11.5px] font-semibold text-[#4a3022]"
+                          >
+                            Max
+                          </button>
+                        </div>
+
+                        <div className="flex items-center gap-2">
+                          <AssetSymbol asset={sendAsset} className="h-6 w-6 text-[#593a29]" />
                           <span
                             id="keypad-amount-display"
-                            className="text-[2rem] font-bold leading-none tracking-[-0.04em] tabular-nums text-[#14100e]"
+                            className="text-[2.1rem] font-bold leading-none tracking-[-0.04em] tabular-nums text-[#14100e]"
                           >
                             {amountInput}
                           </span>
                         </div>
-                        <button
-                          type="button"
-                          onClick={handleMaxPress}
-                          className="rounded-xl bg-white px-3 py-1 text-[11.5px] font-semibold text-[#4a3022] shadow-xs"
-                        >
-                          Max
-                        </button>
                       </div>
 
-                      {/* Transfer Capsule: Single Destination Field + Smart Online/Offline Detection */}
-                      <div className="mt-3 rounded-[22px] border border-white/85 bg-white/75 p-3 shadow-xs backdrop-blur-md">
+                      {/* Transfer Capsule: Single Field + Smart Detection */}
+                      <div className="mt-3 rounded-[22px] border border-white/85 bg-white/75 p-3 backdrop-blur-md">
                         <div className="flex items-center gap-2 rounded-[14px] border border-[#e6ded4] bg-white px-3 py-2.5">
                           <span className="text-[11px] font-semibold uppercase tracking-wider text-[#7c6a5e]">
                             To
@@ -1635,7 +1862,7 @@ export function MobileWalletExperience() {
                             type="text"
                             value={recipientInput}
                             onChange={(e) => setRecipientInput(e.target.value)}
-                            placeholder="@username or 0x address"
+                            placeholder="@username or Solana address"
                             autoComplete="off"
                             className="min-w-0 flex-1 bg-transparent font-mono-code text-[12px] text-[#14100e] outline-none placeholder:text-[#9a887a]"
                           />
@@ -1665,8 +1892,16 @@ export function MobileWalletExperience() {
                           )}
                           <span className="inline-flex items-center gap-1 font-semibold tabular-nums text-[#593a29]">
                             <span>Available:</span>
-                            <EthSymbol className="h-3 w-3" />
-                            <span>{!isOnline ? vaultText : eoaText}</span>
+                            <AssetSymbol asset={sendAsset} className="h-3 w-3" />
+                            <span>
+                              {!isOnline
+                                ? sendAsset === 'USDC'
+                                  ? vaultUsdcText
+                                  : vaultSolText
+                                : sendAsset === 'USDC'
+                                  ? mainUsdcText
+                                  : mainSolText}
+                            </span>
                           </span>
                         </div>
                       </div>
@@ -1680,7 +1915,7 @@ export function MobileWalletExperience() {
                             key={k}
                             type="button"
                             onClick={() => handleKeypadPress(k)}
-                            className="rounded-[16px] border border-white/85 bg-white/75 py-3 text-[19px] font-semibold tabular-nums text-[#14100e] shadow-xs backdrop-blur-md transition active:scale-95 active:bg-white"
+                            className="rounded-[16px] border border-white/85 bg-white/75 py-3 text-[19px] font-semibold tabular-nums text-[#14100e] backdrop-blur-md transition active:scale-95 active:bg-white"
                           >
                             {k === 'back' ? '⌫' : k}
                           </button>
@@ -1710,7 +1945,7 @@ export function MobileWalletExperience() {
                           swipeStartX.current = null;
                           setSwipeProgress(0);
                         }}
-                        className="relative mt-2.5 flex cursor-pointer items-center justify-between rounded-[20px] border border-white bg-white/85 p-1.5 shadow-sm backdrop-blur-md select-none"
+                        className="relative mt-2.5 flex cursor-pointer items-center justify-between rounded-[20px] border border-white bg-white/85 p-1.5 backdrop-blur-md select-none"
                       >
                         <span
                           className={`flex h-10 w-10 items-center justify-center rounded-[14px] ${ROCK_BTN}`}
@@ -1721,11 +1956,7 @@ export function MobileWalletExperience() {
                         <span className="text-[13px] font-semibold text-[#14100e]">
                           {sendBusy ? 'Sending...' : 'Swipe or Tap to Send'}
                         </span>
-                        <span className="flex items-center pr-2 text-[#9b8d80]">
-                          <ChevronRight className="h-3.5 w-3.5" />
-                          <ChevronRight className="-ml-1.5 h-3.5 w-3.5 opacity-70" />
-                          <ChevronRight className="-ml-1.5 h-3.5 w-3.5 opacity-40" />
-                        </span>
+                        <span className="pr-3 text-[11px] font-semibold text-[#7c6a5e]">&gt;&gt;&gt;</span>
                       </div>
                     </div>
                   </div>
@@ -1751,182 +1982,175 @@ export function MobileWalletExperience() {
                         </div>
                       </header>
 
-                      <div className="mt-5 rounded-[26px] border border-white/85 bg-white/75 p-4 shadow-[0_12px_28px_rgba(71,45,31,0.06)] backdrop-blur-xl">
+                      {/* SOL / USDC Asset Switcher */}
+                      <div className="mt-4 flex justify-center">
+                        <div className="inline-flex rounded-full border border-[#e6ded4] bg-white/80 p-1">
+                          {(['SOL', 'USDC'] as RelicAsset[]).map((a) => (
+                            <button
+                              key={a}
+                              type="button"
+                              onClick={() => {
+                                setLockAsset(a);
+                                setLockAmt(a === 'USDC' ? '5' : '0.05');
+                                setUnlockAmt(a === 'USDC' ? '5' : '0.05');
+                              }}
+                              className={`rounded-full px-4 py-1 text-[11.5px] font-bold transition ${
+                                lockAsset === a ? ROCK_BTN : 'text-[#6b5e54]'
+                              }`}
+                            >
+                              {a}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+
+                      <div className="mt-4 rounded-[26px] border border-white/85 bg-white/75 p-4 backdrop-blur-xl">
                         <div className="flex items-center justify-between gap-2">
                           <div className="flex-1 rounded-[18px] bg-[#faf8f5] p-3 text-center">
                             <div className="text-[10.5px] font-medium text-[#7c6a5e]">Main Wallet</div>
                             <div className="mt-1 inline-flex items-center justify-center gap-1 text-[15px] font-bold tabular-nums text-[#14100e]">
-                              <EthSymbol className="h-3.5 w-3.5 text-[#593a29]" />
-                              <span>{eoaText}</span>
+                              <AssetSymbol asset={lockAsset} className="h-3.5 w-3.5 text-[#593a29]" />
+                              <span>{lockAsset === 'USDC' ? mainUsdcText : mainSolText}</span>
                             </div>
                           </div>
 
-                          <div className="flex shrink-0 items-center justify-center px-1">
-                            <svg width="56" height="32" viewBox="0 0 56 32" fill="none" aria-hidden="true">
-                              <defs>
-                                <linearGradient id="conduitGrad" x1="4" y1="16" x2="52" y2="16" gradientUnits="userSpaceOnUse">
-                                  <stop offset="0%" stopColor={lockTab === 'lock' ? '#D6B89C' : '#6E4B37'} />
-                                  <stop offset="50%" stopColor="#6E4B37" />
-                                  <stop offset="100%" stopColor={lockTab === 'lock' ? '#6E4B37' : '#D6B89C'} />
-                                </linearGradient>
-                              </defs>
-                              <rect x="2" y="13.5" width="52" height="5" rx="2.5" fill="url(#conduitGrad)" opacity="0.35" />
-                              <rect x="14" y="5" width="28" height="22" rx="11" fill="#FAF8F5" stroke="#DFD2C3" strokeWidth="1.2" />
-                              <rect x="17" y="8" width="22" height="16" rx="8" fill="#593A29" />
-                              {lockTab === 'lock' ? (
-                                <>
-                                  <path d="M23.5 12L27.5 16L23.5 20" stroke="#FAF8F5" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" opacity="0.55" />
-                                  <path d="M29 12L33 16L29 20" stroke="#FAF8F5" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" />
-                                </>
-                              ) : (
-                                <>
-                                  <path d="M32.5 12L28.5 16L32.5 20" stroke="#FAF8F5" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" opacity="0.55" />
-                                  <path d="M27 12L23 16L27 20" stroke="#FAF8F5" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" />
-                                </>
-                              )}
-                            </svg>
-                          </div>
+                          <svg
+                            viewBox="0 0 56 32"
+                            fill="none"
+                            className={`h-8 w-12 shrink-0 transition-transform duration-300 ${
+                              lockTab === 'unlock' ? 'rotate-180' : ''
+                            }`}
+                            aria-hidden="true"
+                          >
+                            <defs>
+                              <linearGradient id="conduitGrad" x1="4" y1="16" x2="52" y2="16" gradientUnits="userSpaceOnUse">
+                                <stop offset="0%" stopColor="#A67C60" />
+                                <stop offset="100%" stopColor="#472D1F" />
+                              </linearGradient>
+                            </defs>
+                            <rect x="4" y="13" width="38" height="6" rx="3" fill="url(#conduitGrad)" />
+                            <path d="M36 6L50 16L36 26L39.5 16L36 6Z" fill="#593A29" />
+                          </svg>
 
-                          <div className="flex-1 rounded-[18px] bg-[#f4ebe2] p-3 text-center">
-                            <div className="text-[10.5px] font-medium text-[#6b442b]">Offline Vault</div>
-                            <div className="mt-1 inline-flex items-center justify-center gap-1 text-[15px] font-bold tabular-nums text-[#593a29]">
-                              <EthSymbol className="h-3.5 w-3.5" />
-                              <span>{vaultText}</span>
+                          <div className="flex-1 rounded-[18px] border border-[#dfd2c3] bg-gradient-to-b from-[#f8f3ec] to-[#efe5d8] p-3 text-center">
+                            <div className="text-[10.5px] font-medium text-[#6b5e54]">Offline Vault</div>
+                            <div className="mt-1 inline-flex items-center justify-center gap-1 text-[15px] font-bold tabular-nums text-[#472d1f]">
+                              <AssetSymbol asset={lockAsset} className="h-3.5 w-3.5" />
+                              <span>{lockAsset === 'USDC' ? vaultUsdcText : vaultSolText}</span>
                             </div>
                           </div>
                         </div>
-                      </div>
 
-                      <div className="mt-4 grid grid-cols-2 gap-1.5 rounded-[18px] border border-white/85 bg-white/65 p-1.5 backdrop-blur-md">
-                        <button
-                          id="tab-lock-eth"
-                          type="button"
-                          onClick={() => setLockTab('lock')}
-                          className={`flex items-center justify-center gap-1.5 rounded-[14px] py-2.5 text-[12.5px] font-semibold transition ${
-                            lockTab === 'lock' ? ROCK_BTN : 'text-[#6b5e54]'
-                          }`}
-                        >
-                          <RelicLockIcon className="h-3.5 w-3.5" />
-                          Lock ETH
-                        </button>
-                        <button
-                          id="tab-unlock-eth"
-                          type="button"
-                          onClick={() => setLockTab('unlock')}
-                          className={`flex items-center justify-center gap-1.5 rounded-[14px] py-2.5 text-[12.5px] font-semibold transition ${
-                            lockTab === 'unlock' ? ROCK_BTN : 'text-[#6b5e54]'
-                          }`}
-                        >
-                          <RelicUnlockIcon className="h-3.5 w-3.5" />
-                          Unlock ETH
-                        </button>
+                        <div className="mt-3 grid grid-cols-2 gap-1.5 rounded-[14px] bg-[#f4efe9] p-1">
+                          <button
+                            id="tab-lock-eth"
+                            type="button"
+                            onClick={() => setLockTab('lock')}
+                            className={`rounded-[11px] py-2 text-[12px] font-semibold transition ${
+                              lockTab === 'lock' ? ROCK_BTN : 'text-[#6b5e54]'
+                            }`}
+                          >
+                            Lock Funds
+                          </button>
+                          <button
+                            id="tab-unlock-eth"
+                            type="button"
+                            onClick={() => setLockTab('unlock')}
+                            className={`rounded-[11px] py-2 text-[12px] font-semibold transition ${
+                              lockTab === 'unlock' ? ROCK_BTN : 'text-[#6b5e54]'
+                            }`}
+                          >
+                            Move to Main
+                          </button>
+                        </div>
                       </div>
 
                       {lockTab === 'lock' ? (
-                        <div className="mt-4 rounded-[24px] border border-white/85 bg-white/75 p-4 shadow-xs backdrop-blur-xl">
-                          <div className="flex items-center justify-between">
-                            <span className="text-[12px] font-semibold text-[#52463e]">
-                              Amount to lock offline
-                            </span>
-                            <span className="text-[11px] text-[#7c6a5e]">Instant deposit</span>
+                        <form onSubmit={handleLockOrUnlockSubmit} className="mt-4 space-y-3">
+                          <div className="rounded-[24px] border border-white/85 bg-white/75 p-4 backdrop-blur-xl">
+                            <label className="block text-[11.5px] font-semibold text-[#6b5e54]">
+                              Amount to Lock ({lockAsset})
+                              <div className="mt-2 flex items-center gap-2 rounded-[14px] border border-[#e6ded4] bg-white px-3 py-2.5">
+                                <AssetSymbol asset={lockAsset} className="h-4.5 w-4.5 text-[#593a29]" />
+                                <input
+                                  id="input-lock-amount"
+                                  type="number"
+                                  step="any"
+                                  min="0.000001"
+                                  value={lockAmt}
+                                  onChange={(e) => setLockAmt(e.target.value)}
+                                  className="w-full bg-transparent text-[18px] font-bold tabular-nums text-[#14100e] outline-none"
+                                />
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    if (lockAsset === 'USDC') {
+                                      setLockAmt(mainUsdcUnits > 0n ? formatAssetAmount(mainUsdcUnits, 'USDC') : '5');
+                                    } else {
+                                      setLockAmt(mainSolLamports > 5_000_000n ? formatAssetAmount(mainSolLamports - 5_000_000n, 'SOL') : '0.05');
+                                    }
+                                  }}
+                                  className="rounded-lg bg-[#f3ede6] px-2.5 py-1 text-[11px] font-semibold text-[#593a29]"
+                                >
+                                  Max
+                                </button>
+                              </div>
+                            </label>
+                            <p className="mt-2.5 text-[11.5px] text-[#7c6a5e]">
+                              {hasDurableNonce
+                                ? 'Vault durable nonce active for offline SOL & USDC Relics.'
+                                : 'Auto-provisions a Solana durable nonce account on first lock.'}
+                            </p>
                           </div>
 
-                          <div className="mt-3 flex items-center justify-between rounded-[18px] border border-[#e6ded4] bg-white px-4 py-3.5">
-                            <input
-                              id="input-lock-amount"
-                              type="number"
-                              step="any"
-                              min="0.000001"
-                              value={lockAmt}
-                              onChange={(e) => setLockAmt(e.target.value)}
-                              placeholder="0.005"
-                              className="w-full bg-transparent text-[1.75rem] font-bold tracking-[-0.03em] tabular-nums text-[#14100e] outline-none"
-                            />
-                            <EthSymbol className="ml-2 h-5 w-5 shrink-0 text-[#593a29]" />
-                          </div>
-
-                          <div className="mt-3 grid grid-cols-4 gap-2">
-                            {['0.001', '0.005', '0.01', 'Max'].map((preset) => (
-                              <button
-                                key={preset}
-                                type="button"
-                                onClick={() => {
-                                  if (preset === 'Max') {
-                                    setLockAmt(eoaWei > 0n ? Number(formatEther(eoaWei)).toFixed(4) : '0.005');
-                                  } else {
-                                    setLockAmt(preset);
-                                  }
-                                }}
-                                className="rounded-[12px] border border-[#e6ded4] bg-[#faf8f5] py-1.5 text-[11.5px] font-semibold text-[#593a29] transition active:scale-95"
-                              >
-                                {preset}
-                              </button>
-                            ))}
-                          </div>
-                        </div>
+                          <button
+                            id="btn-lock-submit"
+                            type="submit"
+                            disabled={lockBusy || !isOnline}
+                            className={`w-full rounded-[18px] py-3.5 text-[14px] font-semibold disabled:opacity-45 ${ROCK_BTN}`}
+                          >
+                            {lockBusy ? 'Locking...' : `Lock ${lockAsset} for Offline`}
+                          </button>
+                        </form>
                       ) : (
-                        <div className="mt-4 rounded-[24px] border border-white/85 bg-white/75 p-4 shadow-xs backdrop-blur-xl">
-                          <div className="flex items-center justify-between rounded-[14px] bg-[#faf8f5] px-3.5 py-2.5">
-                            <span className="text-[11.5px] text-[#7c6a5e]">Unlock Status</span>
-                            <span className="text-[12px] font-semibold text-[#4a3022]">
-                              {pendingWithdrawText}
-                            </span>
+                        <form id="form-unlock-eth" onSubmit={handleLockOrUnlockSubmit} className="mt-4 space-y-3">
+                          <div className="rounded-[24px] border border-white/85 bg-white/75 p-4 backdrop-blur-xl">
+                            <label className="block text-[11.5px] font-semibold text-[#6b5e54]">
+                              Amount to Return ({lockAsset})
+                              <div className="mt-2 flex items-center gap-2 rounded-[14px] border border-[#e6ded4] bg-white px-3 py-2.5">
+                                <AssetSymbol asset={lockAsset} className="h-4.5 w-4.5 text-[#593a29]" />
+                                <input
+                                  type="number"
+                                  step="any"
+                                  min="0.000001"
+                                  value={unlockAmt}
+                                  onChange={(e) => setUnlockAmt(e.target.value)}
+                                  className="w-full bg-transparent text-[18px] font-bold tabular-nums text-[#14100e] outline-none"
+                                />
+                              </div>
+                            </label>
                           </div>
 
-                          <form id="form-unlock-eth" onSubmit={handleRequestWithdraw} className="mt-3 space-y-3">
-                            <div className="flex items-center justify-between rounded-[18px] border border-[#e6ded4] bg-white px-4 py-3">
-                              <input
-                                type="number"
-                                step="any"
-                                min="0.000001"
-                                value={withdrawAmt}
-                                onChange={(e) => setWithdrawAmt(e.target.value)}
-                                placeholder="Amount to unlock"
-                                className="w-full bg-transparent text-[1.45rem] font-bold tracking-[-0.03em] tabular-nums text-[#14100e] outline-none"
-                              />
-                              <EthSymbol className="ml-2 h-4.5 w-4.5 shrink-0 text-[#593a29]" />
-                            </div>
-
-                            <div className="grid grid-cols-2 gap-2">
-                              <button
-                                type="submit"
-                                disabled={lockBusy}
-                                className={`rounded-[16px] py-3 text-[12.5px] font-semibold disabled:opacity-50 ${ROCK_BTN}`}
-                              >
-                                Start 2m Unlock
-                              </button>
-                              <button
-                                type="button"
-                                disabled={lockBusy}
-                                onClick={handleExecuteWithdraw}
-                                className="rounded-[16px] border border-[#7a543e]/35 bg-white py-3 text-[12.5px] font-semibold text-[#593a29] disabled:opacity-50"
-                              >
-                                Withdraw Now
-                              </button>
-                            </div>
-                          </form>
-                        </div>
+                          <button
+                            id="btn-lock-submit"
+                            type="submit"
+                            disabled={lockBusy || !isOnline}
+                            className={`w-full rounded-[18px] py-3.5 text-[14px] font-semibold disabled:opacity-45 ${ROCK_BTN}`}
+                          >
+                            {lockBusy ? 'Moving...' : `Move ${lockAsset} to Main Wallet`}
+                          </button>
+                        </form>
                       )}
                     </div>
 
-                    {lockTab === 'lock' && (
-                      <div className="mt-4 pt-2">
-                        <button
-                          id="btn-lock-submit"
-                          type="button"
-                          disabled={lockBusy}
-                          onClick={handleLockEthSubmit}
-                          className={`w-full rounded-[18px] py-3.5 text-[14px] font-semibold disabled:opacity-50 ${ROCK_BTN}`}
-                        >
-                          {lockBusy ? 'Locking ETH...' : 'Lock ETH for Offline'}
-                        </button>
-                      </div>
-                    )}
+                    <div className="pt-3 text-center text-[11px] text-[#7c6a5e]">
+                      {isOnline ? 'Connected to Solana Devnet' : 'Go online to move funds'}
+                    </div>
                   </div>
                 )}
 
-                {/* ==================== SCREEN 4: RECEIVE (Address & Handle Only) ==================== */}
-                {screen === 'receive' && wallet && (
+                {/* ==================== SCREEN 4: RECEIVE ==================== */}
+                {screen === 'receive' && (
                   <div className="flex flex-1 flex-col justify-between overflow-y-auto overscroll-contain px-4 pb-[max(1.5rem,env(safe-area-inset-bottom))] pt-4">
                     <div>
                       <header className="flex h-11 shrink-0 items-center justify-between">
@@ -1945,15 +2169,15 @@ export function MobileWalletExperience() {
                         </div>
                       </header>
 
-                      <div className="mt-6 overflow-hidden rounded-[28px] border border-white/85 bg-white/80 shadow-[0_16px_38px_rgba(71,45,31,0.08)] backdrop-blur-xl">
+                      <div className="mt-6 overflow-hidden rounded-[28px] border border-white/85 bg-white/80 backdrop-blur-xl">
                         <div className="flex items-center justify-between border-b border-[#ede5dc] bg-gradient-to-r from-[#f7efe6] via-[#fbf7f2] to-[#eef2f5] px-5 py-4">
                           <div className="flex items-center gap-2.5">
-                            <div className="flex h-9 w-9 items-center justify-center rounded-[12px] border border-white/90 bg-white/85 p-2 text-[#593a29] shadow-xs">
-                              <EthSymbol className="h-full w-full" />
+                            <div className="flex h-9 w-9 items-center justify-center rounded-[12px] border border-white/90 bg-white/85 p-2 text-[#593a29]">
+                              <AssetSymbol asset="SOL" className="h-full w-full" />
                             </div>
                             <div>
                               <div className="text-[13px] font-bold text-[#14100e]">@{username}</div>
-                              <div className="text-[11px] text-[#7c6a5e]">Robinhood Testnet</div>
+                              <div className="text-[11px] text-[#7c6a5e]">Solana Devnet · SOL &amp; USDC</div>
                             </div>
                           </div>
                           <span className="rounded-full bg-[#eed8b8] px-2.5 py-0.5 text-[10px] font-semibold text-[#5c3d2c]">
@@ -1963,54 +2187,50 @@ export function MobileWalletExperience() {
 
                         <div className="p-5 text-center">
                           <p className="text-[12px] text-[#6b5e54]">
-                            Share your username or wallet address to receive Relics or ETH.
+                            Share your username or Solana address to receive SOL and USDC Relics or transfers.
                           </p>
 
                           <div
                             id="receive-full-address"
-                            className="mt-4 break-all rounded-[18px] border border-[#e6ded4] bg-[#faf8f5] px-4 py-4 font-mono-code text-[13px] font-medium leading-relaxed tracking-wide text-[#14100e] select-all"
+                            className="mt-4 rounded-[18px] border border-[#e6ded4] bg-[#faf8f5] p-3.5 text-left"
                           >
-                            {wallet.account.address}
+                            <div className="text-[10.5px] font-semibold uppercase tracking-wider text-[#8d7d71]">
+                              Solana Wallet Address
+                            </div>
+                            <div className="mt-1 break-all font-mono-code text-[12px] leading-relaxed text-[#14100e]">
+                              {wallet?.address || ''}
+                            </div>
                           </div>
 
                           <button
                             id="btn-receive-copy-addr"
                             type="button"
                             onClick={async () => {
-                              const ok = await copyTextSafe(wallet.account.address);
+                              const addr = wallet?.address || '';
+                              const ok = await copyTextSafe(addr);
                               if (!ok) {
-                                window.prompt('Copy wallet address:', wallet.account.address);
+                                window.prompt('Copy Solana address:', addr);
                                 return;
                               }
                               setCopiedAddr(true);
                               setTimeout(() => setCopiedAddr(false), 1400);
                             }}
-                            className={`mt-4 inline-flex w-full items-center justify-center gap-2 rounded-[18px] py-3.5 text-[14px] font-semibold ${ROCK_BTN}`}
+                            className={`mt-4 inline-flex w-full items-center justify-center gap-2 rounded-[16px] py-3 text-[13px] font-semibold ${ROCK_BTN}`}
                           >
-                            {copiedAddr ? (
-                              <Check className="h-4 w-4 text-[#f3e3d6]" />
-                            ) : (
-                              <Copy className="h-4 w-4" />
-                            )}
+                            {copiedAddr ? <Check className="h-4 w-4" /> : <Copy className="h-4 w-4" />}
                             <span>{copiedAddr ? 'Address Copied' : 'Copy Address'}</span>
                           </button>
                         </div>
                       </div>
                     </div>
 
-                    <a
-                      href={FAUCET_URL}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="mt-4 flex w-full items-center justify-center gap-1.5 rounded-[16px] border border-white/85 bg-white/75 py-3 text-[12.5px] font-semibold text-[#593a29] backdrop-blur-md"
-                    >
-                      <span>Need testnet funds? Get free ETH</span>
-                      <ExternalLink className="h-3.5 w-3.5" />
-                    </a>
+                    <div className="pt-3 text-center text-[11px] text-[#7c6a5e]">
+                      Supports SOL and USDC on Solana Devnet
+                    </div>
                   </div>
                 )}
 
-                {/* ==================== SCREEN 5: RELICS (Tap-to-Crack & Open) ==================== */}
+                {/* ==================== SCREEN 5: RELICS ==================== */}
                 {screen === 'relics' && (
                   <div className="flex flex-1 flex-col justify-between overflow-y-auto overscroll-contain px-4 pb-[max(1.5rem,env(safe-area-inset-bottom))] pt-4">
                     <div>
@@ -2039,7 +2259,6 @@ export function MobileWalletExperience() {
                       </header>
 
                       {activeRelicIndex !== null && inbox[activeRelicIndex] ? (
-                        /* INTERACTIVE CRACK-TO-OPEN RELIC CHAMBER */
                         <div className="mt-6 flex flex-col items-center rounded-[28px] border border-white/85 bg-white/75 px-5 py-8 text-center backdrop-blur-xl">
                           <span className="rounded-full bg-[#eed8b8] px-3.5 py-1 text-[11.5px] font-bold text-[#5c3d2c]">
                             {inbox[activeRelicIndex].relicName}
@@ -2053,9 +2272,13 @@ export function MobileWalletExperience() {
                             className="my-6 flex flex-col items-center transition-transform active:scale-95 focus:outline-none"
                           >
                             <ObsidianRelicStone
-                              amountEth={Number(
-                                formatEther(BigInt(inbox[activeRelicIndex].payload.voucher.amount))
+                              amount={Number(
+                                formatAssetAmount(
+                                  BigInt(inbox[activeRelicIndex].payload.relic.amount),
+                                  inbox[activeRelicIndex].asset || inbox[activeRelicIndex].payload.asset || 'SOL'
+                                )
                               )}
+                              asset={inbox[activeRelicIndex].asset || inbox[activeRelicIndex].payload.asset || 'SOL'}
                               crackStage={crackStage}
                               shaking={shakingRelic}
                               size="lg"
@@ -2084,8 +2307,9 @@ export function MobileWalletExperience() {
                                 id="relic-revealed-amount"
                                 className="mt-1 inline-flex items-center gap-1.5 text-[2.2rem] font-bold tabular-nums text-[#14100e]"
                               >
-                                <EthSymbol className="h-6 w-6 text-[#593a29]" />
+                                <AssetSymbol asset={revealedAsset} className="h-6 w-6 text-[#593a29]" />
                                 <span>{revealedAmountText}</span>
+                                <span className="text-[1rem] font-semibold text-[#7c6a5e]">{revealedAsset}</span>
                               </div>
                             </div>
                           ) : (
@@ -2108,11 +2332,11 @@ export function MobileWalletExperience() {
                       ) : pendingRelics.length === 0 ? (
                         <div className="mt-8 rounded-[26px] border border-white/85 bg-white/75 px-6 py-10 text-center backdrop-blur-xl">
                           <div className="mx-auto mb-3 flex justify-center opacity-75">
-                            <ObsidianRelicStone amountEth={0} size="md" />
+                            <ObsidianRelicStone amount={0} asset="SOL" size="md" />
                           </div>
                           <h3 className="text-[15px] font-bold text-[#14100e]">No pending Relics</h3>
                           <p className="mt-1.5 text-[12.5px] text-[#7c6a5e]">
-                            When someone sends a Relic to @{username}, it appears here ready to crack open.
+                            When someone sends a SOL or USDC Relic to @{username}, it appears here ready to crack open.
                           </p>
                         </div>
                       ) : (
@@ -2122,7 +2346,8 @@ export function MobileWalletExperience() {
                           </p>
                           {inbox.map((entry, idx) => {
                             if (entry.status !== 'pending') return null;
-                            const amtEth = Number(formatEther(BigInt(entry.payload.voucher.amount)));
+                            const asset: RelicAsset = entry.asset || entry.payload.asset || 'SOL';
+                            const amtNum = Number(formatAssetAmount(BigInt(entry.payload.relic.amount), asset));
                             return (
                               <button
                                 key={entry.id || idx}
@@ -2132,10 +2357,10 @@ export function MobileWalletExperience() {
                                   setCrackStage(0);
                                   setRevealedAmountText(null);
                                 }}
-                                className="flex w-full items-center justify-between rounded-[22px] border border-white/85 bg-white/80 px-4 py-3 text-left shadow-xs backdrop-blur-md transition active:scale-[0.99]"
+                                className="flex w-full items-center justify-between rounded-[22px] border border-white/85 bg-white/80 px-4 py-3 text-left backdrop-blur-md transition active:scale-[0.99]"
                               >
                                 <div className="flex items-center gap-3">
-                                  <ObsidianRelicStone amountEth={amtEth} size="sm" />
+                                  <ObsidianRelicStone amount={amtNum} asset={asset} size="sm" />
                                   <div>
                                     <div className="text-[14px] font-bold text-[#14100e]">
                                       {entry.relicName}
@@ -2199,7 +2424,7 @@ export function MobileWalletExperience() {
                               No activity alerts yet
                             </p>
                             <p className="mt-1 text-[11.5px] text-[#7c6a5e]">
-                              Alerts for received ETH, Relics, and Vault moves appear here.
+                              Alerts for received SOL, USDC, Relics, and Vault moves appear here.
                             </p>
                           </div>
                         ) : (
@@ -2238,7 +2463,7 @@ export function MobileWalletExperience() {
                   </div>
                 )}
 
-                {/* ==================== SETTINGS SHEET (Zero Green / Zero Thin Outline Icons) ==================== */}
+                {/* ==================== SETTINGS SHEET ==================== */}
                 {showSettingsSheet && wallet && (
                   <div className="absolute inset-0 z-30 flex items-end bg-[#14100e]/25 backdrop-blur-[6px]">
                     <div className="max-h-[88dvh] w-full overflow-y-auto rounded-t-[28px] border-t border-white/90 bg-white p-5 pb-[max(1.5rem,env(safe-area-inset-bottom))]">
@@ -2252,9 +2477,9 @@ export function MobileWalletExperience() {
                                 setSettingsTab('menu');
                                 setSettingsPw('');
                                 setSettingsSecretUnlocked(false);
-                                setPwChangeOk(false);
+                                setCopiedSecret(false);
                               }}
-                              className="flex h-8 w-8 items-center justify-center rounded-full bg-[#faf8f5]"
+                              className="flex h-8 w-8 items-center justify-center rounded-full bg-[#faf8f5] text-[#4a3022]"
                             >
                               <ArrowLeft className="h-4 w-4" />
                             </button>
@@ -2295,15 +2520,15 @@ export function MobileWalletExperience() {
                             <div>
                               <div className="text-[12px] font-bold text-[#593a29]">@{username}</div>
                               <div className="mt-0.5 font-mono-code text-[12px] font-semibold text-[#14100e]">
-                                {shortAddr(wallet.account.address)}
+                                {shortAddr(wallet.address)}
                               </div>
                             </div>
                             <button
                               type="button"
                               onClick={async () => {
-                                const ok = await copyTextSafe(wallet.account.address);
+                                const ok = await copyTextSafe(wallet.address);
                                 if (!ok) {
-                                  window.prompt('Copy wallet address:', wallet.account.address);
+                                  window.prompt('Copy Solana address:', wallet.address);
                                   return;
                                 }
                                 setCopiedAddr(true);
@@ -2361,7 +2586,7 @@ export function MobileWalletExperience() {
                                   Export Private Key
                                 </div>
                                 <div className="text-[11px] text-[#7c6a5e]">
-                                  Reveal wallet key after confirming password
+                                  Reveal Solana Base58 key after confirming password
                                 </div>
                               </div>
                             </div>
@@ -2411,7 +2636,7 @@ export function MobileWalletExperience() {
                                   Network &amp; Safety
                                 </div>
                                 <div className="text-[11px] text-[#7c6a5e]">
-                                  Robinhood Testnet · {swStatus}
+                                  Solana Devnet · SOL &amp; USDC
                                 </div>
                               </div>
                             </div>
@@ -2443,45 +2668,34 @@ export function MobileWalletExperience() {
                         <div className="mt-4">
                           {!settingsSecretUnlocked ? (
                             <div className="space-y-3 rounded-[18px] bg-[#faf8f5] p-4">
-                              <p className="text-[12.5px] leading-relaxed text-[#52463e]">
+                              <p className="text-[12.5px] text-[#6b5e54]">
                                 Confirm your wallet password to view your{' '}
-                                {settingsTab === 'phrase' ? '12-word recovery phrase' : 'private key'}.
+                                {settingsTab === 'phrase' ? '12-word recovery phrase' : 'Solana private key'}.
                               </p>
-                              <div className="relative">
-                                <input
-                                  id="input-settings-confirm-pw"
-                                  type={settingsPwShow ? 'text' : 'password'}
-                                  value={settingsPw}
-                                  onChange={(e) => setSettingsPw(e.target.value)}
-                                  onKeyDown={(e) => {
-                                    if (e.key === 'Enter') {
-                                      if (verifyWalletPassword(settingsPw)) {
-                                        setSettingsSecretUnlocked(true);
-                                        setSettingsPw('');
-                                      } else {
-                                        showError('Incorrect password. Please try again.');
-                                      }
+                              <input
+                                id="input-settings-confirm-pw"
+                                type="password"
+                                value={settingsPw}
+                                onChange={(e) => setSettingsPw(e.target.value)}
+                                onKeyDown={(e) => {
+                                  if (e.key === 'Enter') {
+                                    if (verifyWalletPassword(settingsPw)) {
+                                      setSettingsSecretUnlocked(true);
+                                    } else {
+                                      showError('Incorrect password. Please try again.');
                                     }
-                                  }}
-                                  placeholder="Enter your password"
-                                  autoComplete="current-password"
-                                  className="w-full rounded-[12px] border border-[#e6ded4] bg-white py-2.5 pl-3 pr-9 text-[13.5px] text-[#14100e] outline-none focus:border-[#7a543e]"
-                                />
-                                <button
-                                  type="button"
-                                  onClick={() => setSettingsPwShow((v) => !v)}
-                                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[#7c6a5e]"
-                                >
-                                  {settingsPwShow ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-                                </button>
-                              </div>
+                                  }
+                                }}
+                                placeholder="Enter password"
+                                autoComplete="current-password"
+                                className="w-full rounded-[12px] border border-[#e6ded4] bg-white px-3 py-2.5 text-[13.5px] outline-none focus:border-[#7a543e]"
+                              />
                               <button
                                 id="btn-settings-confirm-pw"
                                 type="button"
                                 onClick={() => {
                                   if (verifyWalletPassword(settingsPw)) {
                                     setSettingsSecretUnlocked(true);
-                                    setSettingsPw('');
                                   } else {
                                     showError('Incorrect password. Please try again.');
                                   }
@@ -2495,17 +2709,15 @@ export function MobileWalletExperience() {
                             <div className="space-y-3">
                               {wallet.mnemonic ? (
                                 <>
-                                  <div className="grid grid-cols-3 gap-2 rounded-[18px] bg-[#faf8f5] p-3">
-                                    {wallet.mnemonic.split(' ').map((word, idx) => (
+                                  <div className="grid grid-cols-3 gap-1.5 rounded-[18px] bg-[#faf8f5] p-3">
+                                    {wallet.mnemonic.split(' ').map((w, i) => (
                                       <div
-                                        key={`${idx}-${word}`}
-                                        className="flex items-center gap-1.5 rounded-[10px] border border-[#ede5dc] bg-white px-2 py-1.5"
+                                        key={i}
+                                        className="flex items-center gap-1 rounded-lg border border-[#e6ded4] bg-white px-2 py-1.5"
                                       >
-                                        <span className="text-[10px] font-semibold text-[#9a887a]">
-                                          {idx + 1}.
-                                        </span>
-                                        <span className="font-mono-code text-[11.5px] font-medium text-[#14100e]">
-                                          {word}
+                                        <span className="text-[10px] text-[#8d7d71]">{i + 1}.</span>
+                                        <span className="font-mono-code text-[11px] font-semibold text-[#14100e]">
+                                          {w}
                                         </span>
                                       </div>
                                     ))}
@@ -2514,66 +2726,55 @@ export function MobileWalletExperience() {
                                     id="btn-settings-copy-phrase"
                                     type="button"
                                     onClick={async () => {
-                                      if (!wallet.mnemonic) return;
-                                      const ok = await copyTextSafe(wallet.mnemonic);
+                                      const ok = await copyTextSafe(wallet.mnemonic || '');
                                       if (!ok) {
-                                        window.prompt('Copy your 12-word phrase:', wallet.mnemonic);
+                                        window.prompt('Copy 12-word phrase:', wallet.mnemonic || '');
                                         return;
                                       }
-                                      setCopiedSecret('phrase');
-                                      setTimeout(() => setCopiedSecret(null), 1500);
+                                      setCopiedSecret(true);
+                                      setTimeout(() => setCopiedSecret(false), 1500);
                                     }}
-                                    className={`inline-flex w-full items-center justify-center gap-1.5 rounded-[14px] py-2.5 text-[13px] font-semibold ${ROCK_BTN}`}
+                                    className="flex w-full items-center justify-center gap-2 rounded-[14px] border border-[#e6ded4] bg-[#faf8f5] py-2.5 text-[12.5px] font-semibold text-[#4a3022]"
                                   >
-                                    {copiedSecret === 'phrase' ? (
-                                      <Check className="h-4 w-4" />
-                                    ) : (
-                                      <Copy className="h-4 w-4" />
-                                    )}
-                                    {copiedSecret === 'phrase'
-                                      ? 'Copied 12-Word Phrase'
-                                      : 'Copy 12-Word Phrase'}
+                                    <Copy className="h-3.5 w-3.5" />
+                                    {copiedSecret ? 'Copied Phrase' : 'Copy 12-Word Phrase'}
                                   </button>
                                 </>
                               ) : (
-                                <div className="rounded-[16px] bg-[#faf8f5] p-4 text-[12.5px] text-[#52463e]">
-                                  This wallet was opened using a private key, so no 12-word recovery phrase is stored on this device.
-                                </div>
+                                <p className="rounded-[16px] bg-[#faf8f5] p-4 text-[12.5px] text-[#6b5e54]">
+                                  This wallet was imported using a single private key, so no 12-word phrase exists on this device. Export your private key instead.
+                                </p>
                               )}
                             </div>
                           ) : (
                             <div className="space-y-3">
-                              <div className="rounded-[18px] bg-[#faf8f5] p-3.5">
-                                <div className="text-[10.5px] font-semibold uppercase tracking-wider text-[#7c6a5e]">
-                                  Wallet Private Key
+                              <div className="rounded-[16px] border border-[#e6ded4] bg-[#faf8f5] p-3.5">
+                                <div className="text-[11px] font-semibold text-[#7c6a5e]">
+                                  Solana Base58 Private Key (Main Wallet)
                                 </div>
                                 <div
                                   id="settings-revealed-pk"
                                   className="mt-1.5 break-all font-mono-code text-[11.5px] text-[#14100e]"
                                 >
-                                  {wallet.privateKey}
+                                  {wallet.secretKeyBase58}
                                 </div>
                               </div>
                               <button
                                 id="btn-settings-copy-pk"
                                 type="button"
                                 onClick={async () => {
-                                  const ok = await copyTextSafe(wallet.privateKey);
+                                  const ok = await copyTextSafe(wallet.secretKeyBase58);
                                   if (!ok) {
-                                    window.prompt('Copy your private key:', wallet.privateKey);
+                                    window.prompt('Copy Solana private key:', wallet.secretKeyBase58);
                                     return;
                                   }
-                                  setCopiedSecret('key');
-                                  setTimeout(() => setCopiedSecret(null), 1500);
+                                  setCopiedSecret(true);
+                                  setTimeout(() => setCopiedSecret(false), 1500);
                                 }}
-                                className={`inline-flex w-full items-center justify-center gap-1.5 rounded-[14px] py-2.5 text-[13px] font-semibold ${ROCK_BTN}`}
+                                className="flex w-full items-center justify-center gap-2 rounded-[14px] border border-[#e6ded4] bg-[#faf8f5] py-2.5 text-[12.5px] font-semibold text-[#4a3022]"
                               >
-                                {copiedSecret === 'key' ? (
-                                  <Check className="h-4 w-4" />
-                                ) : (
-                                  <Copy className="h-4 w-4" />
-                                )}
-                                {copiedSecret === 'key' ? 'Copied Private Key' : 'Copy Private Key'}
+                                <Copy className="h-3.5 w-3.5" />
+                                {copiedSecret ? 'Copied Private Key' : 'Copy Private Key'}
                               </button>
                             </div>
                           )}
@@ -2581,48 +2782,48 @@ export function MobileWalletExperience() {
                       )}
 
                       {settingsTab === 'password' && (
-                        <div className="mt-4 space-y-2.5 rounded-[18px] bg-[#faf8f5] p-4">
+                        <div className="mt-4 space-y-3 rounded-[18px] bg-[#faf8f5] p-4">
+                          {pwChangeOk && (
+                            <div className="rounded-xl bg-[#f3ede6] px-3 py-2 text-[12px] font-semibold text-[#593a29]">
+                              Password updated successfully.
+                            </div>
+                          )}
                           <input
                             id="input-change-cur-pw"
-                            type="password"
+                            type={showChangePw ? 'text' : 'password'}
                             value={curPw}
-                            onChange={(e) => {
-                              setCurPw(e.target.value);
-                              setPwChangeOk(false);
-                            }}
+                            onChange={(e) => setCurPw(e.target.value)}
                             placeholder="Current password"
                             autoComplete="current-password"
                             className="w-full rounded-[12px] border border-[#e6ded4] bg-white px-3 py-2.5 text-[13px] outline-none"
                           />
-                          <input
-                            id="input-change-new-pw"
-                            type="password"
-                            value={nextPw}
-                            onChange={(e) => {
-                              setNextPw(e.target.value);
-                              setPwChangeOk(false);
-                            }}
-                            placeholder="New password (at least 8 characters)"
-                            autoComplete="new-password"
-                            className="w-full rounded-[12px] border border-[#e6ded4] bg-white px-3 py-2.5 text-[13px] outline-none"
-                          />
+                          <div className="relative">
+                            <input
+                              id="input-change-new-pw"
+                              type={showChangePw ? 'text' : 'password'}
+                              value={nextPw}
+                              onChange={(e) => setNextPw(e.target.value)}
+                              placeholder="New password (8+ characters)"
+                              autoComplete="new-password"
+                              className="w-full rounded-[12px] border border-[#e6ded4] bg-white py-2.5 pl-3 pr-9 text-[13px] outline-none"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => setShowChangePw((v) => !v)}
+                              className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[#7c6a5e]"
+                            >
+                              {showChangePw ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                            </button>
+                          </div>
                           <input
                             id="input-change-confirm-pw"
-                            type="password"
+                            type={showChangePw ? 'text' : 'password'}
                             value={nextPwConfirm}
-                            onChange={(e) => {
-                              setNextPwConfirm(e.target.value);
-                              setPwChangeOk(false);
-                            }}
+                            onChange={(e) => setNextPwConfirm(e.target.value)}
                             placeholder="Confirm new password"
                             autoComplete="new-password"
                             className="w-full rounded-[12px] border border-[#e6ded4] bg-white px-3 py-2.5 text-[13px] outline-none"
                           />
-                          {pwChangeOk && (
-                            <p className="text-[12px] font-medium text-[#593a29]">
-                              Password updated cleanly.
-                            </p>
-                          )}
                           <button
                             id="btn-save-new-password"
                             type="button"
@@ -2658,8 +2859,12 @@ export function MobileWalletExperience() {
                           <div className="flex items-center justify-between rounded-[14px] bg-[#faf8f5] px-3.5 py-2.5 text-[12.5px]">
                             <span className="text-[#7c6a5e]">Network</span>
                             <span className="font-semibold text-[#14100e]">
-                              Robinhood Testnet ({CHAIN_ID})
+                              Solana ({SOLANA_CLUSTER})
                             </span>
+                          </div>
+                          <div className="flex items-center justify-between rounded-[14px] bg-[#faf8f5] px-3.5 py-2.5 text-[12.5px]">
+                            <span className="text-[#7c6a5e]">Supported Coins</span>
+                            <span className="font-semibold text-[#593a29]">SOL &amp; USDC</span>
                           </div>
                           <div className="flex items-center justify-between rounded-[14px] bg-[#faf8f5] px-3.5 py-2.5 text-[12.5px]">
                             <span className="text-[#7c6a5e]">Local Database</span>
@@ -2681,29 +2886,34 @@ export function MobileWalletExperience() {
                             <span className="text-[#7c6a5e]">Offline Support</span>
                             <span className="font-semibold text-[#593a29]">{swStatus}</span>
                           </div>
-                          <div className="flex items-center justify-between rounded-[14px] bg-[#faf8f5] px-3.5 py-2.5 text-[12.5px]">
-                            <span className="text-[#7c6a5e]">Vault Safety Wait</span>
-                            <span className="font-semibold text-[#14100e]">2 minutes</span>
-                          </div>
                           <div className="rounded-[14px] bg-[#faf8f5] px-3.5 py-2.5 text-[12px]">
-                            <div className="text-[#7c6a5e]">Vault Contract</div>
+                            <div className="text-[#7c6a5e]">Offline Vault Address</div>
                             <div className="mt-0.5 break-all font-mono-code text-[11px] text-[#14100e]">
-                              {getVaultAddress()}
+                              {wallet.vaultAddress}
                             </div>
                           </div>
+                          <button
+                            id="btn-request-devnet-sol"
+                            type="button"
+                            disabled={airdropBusy || !isOnline}
+                            onClick={handleRequestAirdrop}
+                            className={`w-full rounded-[14px] py-2.5 text-[12.5px] font-semibold disabled:opacity-45 ${ROCK_BTN}`}
+                          >
+                            {airdropBusy ? 'Requesting SOL...' : 'Request 1 Devnet SOL'}
+                          </button>
                         </div>
                       )}
 
                       {settingsTab === 'reset' && (
                         <div className="mt-4 space-y-3 rounded-[18px] bg-[#faf8f5] p-4">
                           <p className="text-[12.5px] leading-relaxed text-[#52463e]">
-                            Make sure you have saved your 12-word phrase or private key before switching wallets on this phone.
+                            Make sure you have saved your 12-word phrase or Solana private key before switching wallets on this phone.
                           </p>
                           <div className="grid grid-cols-2 gap-2">
                             <button
                               type="button"
                               onClick={() => setSettingsTab('menu')}
-                              className="rounded-[12px] border border-[#e6ded4] bg-white py-2.5 text-[12.5px] font-semibold"
+                              className="rounded-[14px] border border-[#e6ded4] bg-white py-2.5 text-[12.5px] font-semibold"
                             >
                               Cancel
                             </button>
@@ -2711,9 +2921,9 @@ export function MobileWalletExperience() {
                               id="btn-confirm-reset-wallet"
                               type="button"
                               onClick={handleResetWalletConfirm}
-                              className="rounded-[12px] bg-[#a33b2e] py-2.5 text-[12.5px] font-semibold text-white"
+                              className="rounded-[14px] bg-[#a33b2e] py-2.5 text-[12.5px] font-semibold text-white"
                             >
-                              Remove &amp; Switch
+                              Confirm Switch
                             </button>
                           </div>
                         </div>
@@ -2723,7 +2933,7 @@ export function MobileWalletExperience() {
                 )}
               </>
             )}
-          </div>
+          </main>
         </>
       )}
     </div>

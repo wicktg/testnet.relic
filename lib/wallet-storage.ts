@@ -1,12 +1,14 @@
-import { keccak256, toBytes, toHex } from 'viem';
+import type { Keypair } from '@solana/web3.js';
 import {
-  english,
-  generateMnemonic,
-  mnemonicToAccount,
-  privateKeyToAccount,
-  type PrivateKeyAccount,
-} from 'viem/accounts';
-import { DEFAULT_VAULT_ADDRESS } from '@shared/voucher.mjs';
+  type RelicAsset,
+  type SolanaRelicPayload,
+  deriveWalletsFromMnemonic,
+  deriveWalletsFromSecretKey,
+  generateNewSolanaMnemonic,
+  hashSha256Hex,
+  isValidMnemonicPhrase,
+  isValidSolanaAddress,
+} from '@shared/relic.mjs';
 import {
   dbClearAll,
   dbDeleteKv,
@@ -17,42 +19,35 @@ import {
   openRelicDb,
 } from './local-db';
 
+export type { RelicAsset, SolanaRelicPayload };
+
 export interface WalletRecord {
-  privateKey: `0x${string}`;
+  address: string;
+  vaultAddress: string;
+  secretKeyBase58: string;
+  vaultSecretKeyBase58: string;
   mnemonic?: string;
-  account: PrivateKeyAccount;
+  mainKeypair: Keypair;
+  vaultKeypair: Keypair;
 }
 
 export interface MnemonicDraft {
   mnemonic: string;
   words: string[];
-  privateKey: `0x${string}`;
-  address: `0x${string}`;
+  address: string;
+  vaultAddress: string;
+  secretKeyBase58: string;
+  vaultSecretKeyBase58: string;
   challengeIndices: [number, number];
   challengeOptions: [string[], string[]];
-}
-
-export interface VoucherPayload {
-  protocol: string;
-  version: string;
-  chainId: number;
-  vault: string;
-  fingerprint: string;
-  voucher: {
-    sender: string;
-    receiver: string;
-    amount: string;
-    nonce: string;
-    expiry: string;
-  };
-  signature: `0x${string}`;
 }
 
 export interface InboxEntry {
   id: string;
   relicName: string;
   relicNumber?: number;
-  payload: VoucherPayload;
+  asset: RelicAsset;
+  payload: SolanaRelicPayload;
   acceptedAt: number;
   status: 'pending' | 'claimed';
   claimTx?: string;
@@ -61,43 +56,45 @@ export interface InboxEntry {
 export interface SentEntry {
   id: string;
   relicName: string;
-  relicNumber?: number;
+  relicNumber: number;
+  asset: RelicAsset;
   receiverUsername?: string;
-  payload: VoucherPayload;
-  status?: 'pending' | 'claimed';
+  payload: SolanaRelicPayload;
   createdAt: number;
+  status?: 'pending' | 'claimed';
+  claimTx?: string;
 }
 
 export interface DirectoryEntry {
   username: string;
-  address: `0x${string}`;
+  address: string;
+  updatedAt: number;
+}
+
+export interface VaultNonceCache {
+  nonceAccountAddress: string;
+  durableNonceValue: string;
   updatedAt: number;
 }
 
 const KEYS = {
-  burnerPk: 'relic:burner_pk:v1',
-  mnemonic: 'relic:mnemonic:v1',
-  walletOpened: 'relic:wallet_opened:v1',
-  username: 'relic:username:v1',
-  relicCounter: 'relic:counter:v1',
-  directory: 'relic:directory:v1',
-  outbox: 'relic:outbox:v1',
-  vaultAddress: 'relic:vault_address:v1',
-  seenNonces: 'relic:seen_nonces:v1',
-  inbox: 'relic:inbox:v1',
-  sent: 'relic:sent:v1',
-  pwHash: 'relic:pw_hash:v1',
-  pwSalt: 'relic:pw_salt:v1',
-  notifications: 'relic:notifications:v1',
-  cachedBalances: 'relic:cached_balances:v1',
-  balanceHistory: 'relic:balance_history:v1',
+  secretKey: 'relic:sol:secret_key:v2',
+  mnemonic: 'relic:sol:mnemonic:v2',
+  walletOpened: 'relic:sol:wallet_opened:v2',
+  username: 'relic:sol:username:v2',
+  relicCounter: 'relic:sol:counter:v2',
+  directory: 'relic:sol:directory:v2',
+  outbox: 'relic:sol:outbox:v2',
+  seenNonces: 'relic:sol:seen_nonces:v2',
+  inbox: 'relic:sol:inbox:v2',
+  sent: 'relic:sol:sent:v2',
+  pwHash: 'relic:sol:pw_hash:v2',
+  pwSalt: 'relic:sol:pw_salt:v2',
+  notifications: 'relic:sol:notifications:v2',
+  cachedBalances: 'relic:sol:cached_balances:v2',
+  balanceHistory: 'relic:sol:balance_history:v2',
+  vaultNonce: 'relic:sol:vault_nonce:v2',
 };
-
-export interface BalanceHistoryPoint {
-  time: number;
-  totalEth: number;
-  vaultEth: number;
-}
 
 function readJson<T>(key: string, fallback: T): T {
   try {
@@ -123,51 +120,18 @@ function shuffleWords(items: string[]): string[] {
 
 function buildOptionsForIndex(words: string[], targetIdx: number): string[] {
   const target = words[targetIdx];
-  const distractors = new Set<string>();
-  const otherPhraseWords = shuffleWords(words.filter((_, i) => i !== targetIdx));
-  for (const w of otherPhraseWords) {
-    if (w !== target && distractors.size < 2) distractors.add(w);
-  }
-  while (distractors.size < 3) {
-    const candidate = english[Math.floor(Math.random() * english.length)];
-    if (candidate !== target) distractors.add(candidate);
-  }
-  return shuffleWords([target, ...distractors]);
-}
-
-export function deriveFromMnemonic(rawMnemonic: string): {
-  mnemonic: string;
-  privateKey: `0x${string}`;
-  account: PrivateKeyAccount;
-} {
-  const normalized = rawMnemonic
-    .trim()
-    .toLowerCase()
-    .split(/\s+/)
-    .join(' ');
-  const words = normalized.split(' ');
-  if (words.length !== 12 && words.length !== 24) {
-    throw new Error('Recovery phrase must be 12 or 24 words');
-  }
-  for (const w of words) {
-    if (!english.includes(w)) {
-      throw new Error(`Unknown BIP-39 word: "${w}"`);
-    }
-  }
-  const account = mnemonicToAccount(normalized);
-  const rawKey = account.getHdKey().privateKey;
-  if (!rawKey) throw new Error('Could not derive private key from mnemonic');
-  const privateKey = toHex(rawKey);
-  return { mnemonic: normalized, privateKey, account: privateKeyToAccount(privateKey) };
+  const decoys = Array.from(new Set(words.filter((w) => w !== target)));
+  const picks = shuffleWords(decoys).slice(0, 3);
+  return shuffleWords([target, ...picks]);
 }
 
 export function createMnemonicDraft(): MnemonicDraft {
-  const mnemonic = generateMnemonic(english);
+  const mnemonic = generateNewSolanaMnemonic();
   const words = mnemonic.split(' ');
-  const derived = deriveFromMnemonic(mnemonic);
+  const derived = deriveWalletsFromMnemonic(mnemonic);
 
-  const first = Math.floor(Math.random() * 6); // 0..5
-  const second = 6 + Math.floor(Math.random() * 6); // 6..11
+  const first = Math.floor(Math.random() * 6);
+  const second = 6 + Math.floor(Math.random() * 6);
   const challengeIndices: [number, number] = [first, second];
   const challengeOptions: [string[], string[]] = [
     buildOptionsForIndex(words, first),
@@ -177,62 +141,101 @@ export function createMnemonicDraft(): MnemonicDraft {
   return {
     mnemonic,
     words,
-    privateKey: derived.privateKey,
-    address: derived.account.address,
+    address: derived.address,
+    vaultAddress: derived.vaultAddress,
+    secretKeyBase58: derived.secretKeyBase58,
+    vaultSecretKeyBase58: derived.vaultSecretKeyBase58,
     challengeIndices,
     challengeOptions,
   };
 }
 
-export function commitCreatedWallet(mnemonic: string, privateKey: `0x${string}`): WalletRecord {
-  localStorage.setItem(KEYS.burnerPk, privateKey);
-  localStorage.setItem(KEYS.mnemonic, mnemonic);
+export function commitCreatedWallet(mnemonic: string, secretKeyBase58: string): WalletRecord {
+  const derived = deriveWalletsFromMnemonic(mnemonic);
+  localStorage.setItem(KEYS.secretKey, secretKeyBase58);
+  localStorage.setItem(KEYS.mnemonic, derived.mnemonic);
   localStorage.setItem(KEYS.walletOpened, '1');
-  void dbSetKv(KEYS.burnerPk, privateKey);
-  void dbSetKv(KEYS.mnemonic, mnemonic);
+  void dbSetKv(KEYS.secretKey, secretKeyBase58);
+  void dbSetKv(KEYS.mnemonic, derived.mnemonic);
   void dbSetKv(KEYS.walletOpened, '1');
   return {
-    privateKey,
-    mnemonic,
-    account: privateKeyToAccount(privateKey),
+    address: derived.address,
+    vaultAddress: derived.vaultAddress,
+    secretKeyBase58: derived.secretKeyBase58,
+    vaultSecretKeyBase58: derived.vaultSecretKeyBase58,
+    mnemonic: derived.mnemonic,
+    mainKeypair: derived.mainKeypair,
+    vaultKeypair: derived.vaultKeypair,
   };
 }
 
 export function importWalletSecret(secret: string): WalletRecord {
   const trimmed = String(secret || '').trim();
-  if (!trimmed) throw new Error('Enter a 12-word phrase or 0x private key');
+  if (!trimmed) throw new Error('Enter a 12-word phrase or Solana private key');
 
-  if (trimmed.includes(' ')) {
-    const derived = deriveFromMnemonic(trimmed);
-    return commitCreatedWallet(derived.mnemonic, derived.privateKey);
+  if (trimmed.includes(' ') && isValidMnemonicPhrase(trimmed)) {
+    const derived = deriveWalletsFromMnemonic(trimmed);
+    return commitCreatedWallet(derived.mnemonic, derived.secretKeyBase58);
   }
 
-  const normalized = (trimmed.startsWith('0x') ? trimmed : `0x${trimmed}`) as `0x${string}`;
-  if (!/^0x[0-9a-fA-F]{64}$/.test(normalized)) {
-    throw new Error('Enter a valid 12-word recovery phrase or 64-hex-char private key');
-  }
-  const account = privateKeyToAccount(normalized);
-  localStorage.setItem(KEYS.burnerPk, normalized);
+  const derived = deriveWalletsFromSecretKey(trimmed);
+  localStorage.setItem(KEYS.secretKey, derived.secretKeyBase58);
   localStorage.removeItem(KEYS.mnemonic);
   localStorage.setItem(KEYS.walletOpened, '1');
-  void dbSetKv(KEYS.burnerPk, normalized);
+  void dbSetKv(KEYS.secretKey, derived.secretKeyBase58);
   void dbDeleteKv(KEYS.mnemonic);
   void dbSetKv(KEYS.walletOpened, '1');
-  return { privateKey: normalized, account };
+  return {
+    address: derived.address,
+    vaultAddress: derived.vaultAddress,
+    secretKeyBase58: derived.secretKeyBase58,
+    vaultSecretKeyBase58: derived.vaultSecretKeyBase58,
+    mainKeypair: derived.mainKeypair,
+    vaultKeypair: derived.vaultKeypair,
+  };
 }
 
 export function hasWalletSetup(): boolean {
-  const pk = localStorage.getItem(KEYS.burnerPk);
+  const sk = localStorage.getItem(KEYS.secretKey);
   const opened = localStorage.getItem(KEYS.walletOpened) === '1';
-  return Boolean(opened && pk && /^0x[0-9a-fA-F]{64}$/.test(pk));
+  if (!opened || !sk) return false;
+  try {
+    deriveWalletsFromSecretKey(sk);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 export function getSavedWallet(): WalletRecord | null {
-  const pk = localStorage.getItem(KEYS.burnerPk);
-  if (!pk || !/^0x[0-9a-fA-F]{64}$/.test(pk)) return null;
-  const typedPk = pk as `0x${string}`;
   const mnemonic = localStorage.getItem(KEYS.mnemonic) || undefined;
-  return { privateKey: typedPk, mnemonic, account: privateKeyToAccount(typedPk) };
+  const sk = localStorage.getItem(KEYS.secretKey);
+  if (!sk) return null;
+  try {
+    if (mnemonic && isValidMnemonicPhrase(mnemonic)) {
+      const derived = deriveWalletsFromMnemonic(mnemonic);
+      return {
+        address: derived.address,
+        vaultAddress: derived.vaultAddress,
+        secretKeyBase58: derived.secretKeyBase58,
+        vaultSecretKeyBase58: derived.vaultSecretKeyBase58,
+        mnemonic: derived.mnemonic,
+        mainKeypair: derived.mainKeypair,
+        vaultKeypair: derived.vaultKeypair,
+      };
+    }
+    const derived = deriveWalletsFromSecretKey(sk);
+    return {
+      address: derived.address,
+      vaultAddress: derived.vaultAddress,
+      secretKeyBase58: derived.secretKeyBase58,
+      vaultSecretKeyBase58: derived.vaultSecretKeyBase58,
+      mainKeypair: derived.mainKeypair,
+      vaultKeypair: derived.vaultKeypair,
+    };
+  } catch {
+    return null;
+  }
 }
 
 export function lockWalletSession(): void {
@@ -240,13 +243,13 @@ export function lockWalletSession(): void {
   void dbDeleteKv(KEYS.walletOpened);
 }
 
-export function getVaultAddress(): string {
-  return localStorage.getItem(KEYS.vaultAddress) || DEFAULT_VAULT_ADDRESS;
+export function getVaultNonceCache(): VaultNonceCache | null {
+  return readJson<VaultNonceCache | null>(KEYS.vaultNonce, null);
 }
 
-export function setVaultAddress(addr: string): void {
-  localStorage.setItem(KEYS.vaultAddress, addr);
-  void dbSetKv(KEYS.vaultAddress, addr);
+export function saveVaultNonceCache(cache: VaultNonceCache): void {
+  writeJson(KEYS.vaultNonce, cache);
+  void dbSetKv(KEYS.vaultNonce, JSON.stringify(cache));
 }
 
 export function getSeenNoncesSet(): Set<string> {
@@ -254,11 +257,11 @@ export function getSeenNoncesSet(): Set<string> {
 }
 
 export function saveSeenNoncesSet(set: Set<string>): void {
-  const list = [...set];
-  writeJson(KEYS.seenNonces, list);
+  const arr = [...set];
+  writeJson(KEYS.seenNonces, arr);
   void dbReplaceStore(
     'seen_nonces',
-    list.map((key) => ({ key }))
+    arr.map((key) => ({ key }))
   );
 }
 
@@ -266,51 +269,51 @@ export function getInbox(): InboxEntry[] {
   return readJson<InboxEntry[]>(KEYS.inbox, []);
 }
 
-export function saveInbox(items: InboxEntry[]): void {
-  writeJson(KEYS.inbox, items);
+export function saveInbox(list: InboxEntry[]): void {
+  writeJson(KEYS.inbox, list);
   void dbReplaceStore(
     'inbox',
-    items.map((item, idx) => ({
+    list.map((item, idx) => ({
       ...item,
       id: item.id || `${item.payload.fingerprint}-${item.acceptedAt}-${idx}`,
     }))
   );
 }
 
-export function getSentVouchers(): SentEntry[] {
+export function getSentRelics(): SentEntry[] {
   return readJson<SentEntry[]>(KEYS.sent, []);
 }
 
-export function allocateNextRelicName(): { relicName: string; relicNumber: number } {
-  const existing = Number(localStorage.getItem(KEYS.relicCounter) || '0');
-  const next = existing > 0 ? existing + 1 : 1000 + Math.floor(Math.random() * 8000);
+export function allocateNextRelicNumber(): number {
+  const raw = Number(localStorage.getItem(KEYS.relicCounter) || '0');
+  const next = raw > 0 ? raw + 1 : 1000 + Math.floor(Math.random() * 8000);
   localStorage.setItem(KEYS.relicCounter, String(next));
   void dbSetKv(KEYS.relicCounter, String(next));
-  return { relicName: `Relic#${next}`, relicNumber: next };
+  return next;
 }
 
-export function saveSentVoucher(
-  payload: VoucherPayload,
-  meta?: { relicName?: string; relicNumber?: number; receiverUsername?: string }
+export function saveSentRelic(
+  payload: SolanaRelicPayload,
+  meta?: { receiverUsername?: string; relicNumber?: number }
 ): SentEntry {
-  const list = getSentVouchers();
-  const allocated = meta?.relicName && meta?.relicNumber
-    ? { relicName: meta.relicName, relicNumber: meta.relicNumber }
-    : allocateNextRelicName();
+  const list = getSentRelics();
+  const relicNumber = meta?.relicNumber ?? allocateNextRelicNumber();
+  const relicName = `Relic#${relicNumber}`;
   const entry: SentEntry = {
-    id: `${payload.fingerprint}-${Date.now()}`,
-    relicName: allocated.relicName,
-    relicNumber: allocated.relicNumber,
+    id: `${payload.relic.vault}:${payload.relic.nonce}`,
+    relicName,
+    relicNumber,
+    asset: payload.asset,
     receiverUsername: meta?.receiverUsername,
     payload,
-    status: 'pending',
     createdAt: Date.now(),
+    status: 'pending',
   };
   list.unshift(entry);
   const trimmed = list.slice(0, 30);
   writeJson(KEYS.sent, trimmed);
   void dbReplaceStore(
-    'sent_vouchers',
+    'sent_relics',
     trimmed.map((item, idx) => ({
       ...item,
       id: item.id || `${item.payload.fingerprint}-${item.createdAt}-${idx}`,
@@ -343,12 +346,12 @@ export function getLocalDirectory(): Record<string, DirectoryEntry> {
   return readJson<Record<string, DirectoryEntry>>(KEYS.directory, {});
 }
 
-export function saveLocalDirectoryEntry(username: string, address: `0x${string}`): void {
+export function saveLocalDirectoryEntry(username: string, address: string): void {
   const clean = normalizeUsername(username);
-  if (!clean) return;
+  if (!clean || !isValidSolanaAddress(address)) return;
   const dir = getLocalDirectory();
   for (const [k, v] of Object.entries(dir)) {
-    if (v.address.toLowerCase() === address.toLowerCase() && k !== clean) {
+    if (v.address === address && k !== clean) {
       delete dir[k];
     }
   }
@@ -362,7 +365,7 @@ export function saveLocalDirectoryEntry(username: string, address: `0x${string}`
 
 export async function saveAndRegisterUsername(
   username: string,
-  address: `0x${string}`
+  address: string
 ): Promise<{ ok: boolean; username: string; error?: string }> {
   const clean = normalizeUsername(username);
   const err = validateUsername(clean);
@@ -370,7 +373,7 @@ export async function saveAndRegisterUsername(
 
   const localDir = getLocalDirectory();
   const localTaken = localDir[clean];
-  if (localTaken && localTaken.address.toLowerCase() !== address.toLowerCase()) {
+  if (localTaken && localTaken.address !== address) {
     return { ok: false, username: clean, error: 'Username is already taken.' };
   }
 
@@ -385,7 +388,7 @@ export async function saveAndRegisterUsername(
       return { ok: false, username: clean, error: 'Username is already taken.' };
     }
   } catch {
-    // Offline-safe: still persist locally and sync when online
+    // Offline-safe
   }
 
   localStorage.setItem(KEYS.username, clean);
@@ -396,9 +399,9 @@ export async function saveAndRegisterUsername(
 
 export async function lookupRecipientUsername(
   query: string
-): Promise<{ found: boolean; username?: string; address?: `0x${string}` }> {
+): Promise<{ found: boolean; username?: string; address?: string }> {
   const clean = normalizeUsername(query);
-  if (!clean || clean.startsWith('0x')) return { found: false };
+  if (!clean || isValidSolanaAddress(query.trim())) return { found: false };
 
   const localDir = getLocalDirectory();
   const localHit = localDir[clean];
@@ -411,18 +414,18 @@ export async function lookupRecipientUsername(
       const data = (await res.json()) as {
         found?: boolean;
         username?: string;
-        address?: `0x${string}`;
+        address?: string;
       };
-      if (data.found && data.username && data.address) {
+      if (data.found && data.username && data.address && isValidSolanaAddress(data.address)) {
         saveLocalDirectoryEntry(data.username, data.address);
         return { found: true, username: data.username, address: data.address };
       }
     }
   } catch {
-    // Fallback to IndexedDB/local directory when offline
+    // Offline fallback
   }
 
-  if (localHit) {
+  if (localHit && isValidSolanaAddress(localHit.address)) {
     return { found: true, username: localHit.username, address: localHit.address };
   }
   return { found: false };
@@ -456,10 +459,11 @@ export async function flushRelicOutbox(): Promise<void> {
           id: item.id,
           relicName: item.relicName,
           relicNumber: item.relicNumber,
-          sender: item.payload.voucher.sender,
-          receiver: item.payload.voucher.receiver,
+          asset: item.asset,
+          sender: item.payload.relic.sender,
+          receiver: item.payload.relic.receiver,
           receiverUsername: item.receiverUsername,
-          amountWei: item.payload.voucher.amount,
+          amountBaseUnits: item.payload.relic.amount,
           payload: item.payload,
           status: item.status || 'pending',
           createdAt: item.createdAt,
@@ -477,9 +481,7 @@ export async function flushRelicOutbox(): Promise<void> {
   );
 }
 
-export async function syncIncomingRelicsFromServer(
-  myAddress: string
-): Promise<{
+export async function syncIncomingRelicsFromServer(myAddress: string): Promise<{
   inbox: InboxEntry[];
   newlyArrived: InboxEntry[];
   storageMode?: 'redis' | 'local-file' | 'ephemeral';
@@ -495,7 +497,8 @@ export async function syncIncomingRelicsFromServer(
         id: string;
         relicName: string;
         relicNumber?: number;
-        payload: VoucherPayload;
+        asset?: RelicAsset;
+        payload: SolanaRelicPayload;
         status: 'pending' | 'claimed';
         claimTx?: string;
         createdAt: number;
@@ -505,13 +508,12 @@ export async function syncIncomingRelicsFromServer(
       storageMode?: 'redis' | 'local-file' | 'ephemeral';
     };
 
-    // Self-heal outgoing non-expired Relics if serverless cold start dropped them
     const remoteOutgoingSet = new Set(data.outgoingIds || []);
     const nowSec = Math.floor(Date.now() / 1000);
-    const localSent = getSentVouchers();
+    const localSent = getSentRelics();
     for (const s of localSent) {
-      const id = s.id || `${s.payload.voucher.sender.toLowerCase()}:${s.payload.voucher.nonce}`;
-      const exp = Number(s.payload.voucher.expiry || '0');
+      const id = s.id || `${s.payload.relic.vault}:${s.payload.relic.nonce}`;
+      const exp = Number(s.payload.relic.expiry || '0');
       if (s.status !== 'claimed' && exp > nowSec && !remoteOutgoingSet.has(id)) {
         void fetch('/api/network', {
           method: 'POST',
@@ -522,10 +524,11 @@ export async function syncIncomingRelicsFromServer(
             id,
             relicName: s.relicName,
             relicNumber: s.relicNumber,
-            sender: s.payload.voucher.sender,
-            receiver: s.payload.voucher.receiver,
+            asset: s.asset,
+            sender: s.payload.relic.sender,
+            receiver: s.payload.relic.receiver,
             receiverUsername: s.receiverUsername,
-            amountWei: s.payload.voucher.amount,
+            amountBaseUnits: s.payload.relic.amount,
             payload: s.payload,
             status: 'pending',
             createdAt: s.createdAt,
@@ -551,12 +554,14 @@ export async function syncIncomingRelicsFromServer(
 
     const newlyArrived: InboxEntry[] = [];
     for (const r of remote) {
+      if (!r.payload?.relic) continue;
       const existing = byId.get(r.id) || byId.get(r.payload.fingerprint);
       if (!existing) {
         const created: InboxEntry = {
           id: r.id,
           relicName: r.relicName,
           relicNumber: r.relicNumber,
+          asset: r.asset || r.payload.asset || 'SOL',
           payload: r.payload,
           acceptedAt: r.createdAt || Date.now(),
           status: r.status || 'pending',
@@ -585,6 +590,7 @@ export async function markServerRelicClaimed(id: string, claimTx?: string): Prom
   try {
     await fetch('/api/network', {
       method: 'PATCH',
+      cache: 'no-store',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ id, status: 'claimed', claimTx }),
     });
@@ -594,66 +600,88 @@ export async function markServerRelicClaimed(id: string, claimTx?: string): Prom
 }
 
 export interface CachedBalanceSnapshot {
-  eoaWei: bigint;
-  vaultWei: bigint;
-  pendingText: string;
+  mainSolLamports: bigint;
+  mainUsdcUnits: bigint;
+  vaultSolLamports: bigint;
+  vaultUsdcUnits: bigint;
   updatedAt: number;
+}
+
+export interface BalanceHistoryPoint {
+  time: number;
+  totalSol: number;
+  vaultSol: number;
+  totalUsdc: number;
+  vaultUsdc: number;
 }
 
 export function getBalanceHistory(): BalanceHistoryPoint[] {
   return readJson<BalanceHistoryPoint[]>(KEYS.balanceHistory, []);
 }
 
-export function recordBalancePoint(totalEth: number, vaultEth: number): BalanceHistoryPoint[] {
+export function recordBalancePoint(
+  totalSol: number,
+  vaultSol: number,
+  totalUsdc: number,
+  vaultUsdc: number
+): BalanceHistoryPoint[] {
   const list = getBalanceHistory();
-  const safeTotal = Number.isFinite(totalEth) ? Math.max(0, totalEth) : 0;
-  const safeVault = Number.isFinite(vaultEth) ? Math.max(0, vaultEth) : 0;
+  const sTotSol = Number.isFinite(totalSol) ? Math.max(0, totalSol) : 0;
+  const sValSol = Number.isFinite(vaultSol) ? Math.max(0, vaultSol) : 0;
+  const sTotUsdc = Number.isFinite(totalUsdc) ? Math.max(0, totalUsdc) : 0;
+  const sValUsdc = Number.isFinite(vaultUsdc) ? Math.max(0, vaultUsdc) : 0;
   const now = Date.now();
   const last = list[list.length - 1];
 
   const changed =
     !last ||
-    Math.abs(last.totalEth - safeTotal) > 1e-7 ||
-    Math.abs(last.vaultEth - safeVault) > 1e-7 ||
+    Math.abs(last.totalSol - sTotSol) > 1e-7 ||
+    Math.abs(last.vaultSol - sValSol) > 1e-7 ||
+    Math.abs(last.totalUsdc - sTotUsdc) > 1e-5 ||
+    Math.abs(last.vaultUsdc - sValUsdc) > 1e-5 ||
     now - last.time >= 120_000;
 
   if (!changed) return list;
 
-  const next = [...list, { time: now, totalEth: safeTotal, vaultEth: safeVault }].slice(-36);
+  const next = [
+    ...list,
+    { time: now, totalSol: sTotSol, vaultSol: sValSol, totalUsdc: sTotUsdc, vaultUsdc: sValUsdc },
+  ].slice(-36);
   writeJson(KEYS.balanceHistory, next);
   void dbSetKv(KEYS.balanceHistory, JSON.stringify(next));
   return next;
 }
 
-export function saveCachedBalances(eoaWei: bigint, vaultWei: bigint, pendingText: string): void {
+export function saveCachedBalances(snap: Omit<CachedBalanceSnapshot, 'updatedAt'>): void {
   const raw = JSON.stringify({
-    eoaWei: eoaWei.toString(),
-    vaultWei: vaultWei.toString(),
-    pendingText,
+    mainSolLamports: snap.mainSolLamports.toString(),
+    mainUsdcUnits: snap.mainUsdcUnits.toString(),
+    vaultSolLamports: snap.vaultSolLamports.toString(),
+    vaultUsdcUnits: snap.vaultUsdcUnits.toString(),
     updatedAt: Date.now(),
   });
   localStorage.setItem(KEYS.cachedBalances, raw);
   void dbSetKv(KEYS.cachedBalances, raw);
-  const eoaNum = Number(eoaWei) / 1e18;
-  const vaultNum = Number(vaultWei) / 1e18;
-  recordBalancePoint(eoaNum + vaultNum, vaultNum);
+
+  recordBalancePoint(
+    Number(snap.mainSolLamports + snap.vaultSolLamports) / 1e9,
+    Number(snap.vaultSolLamports) / 1e9,
+    Number(snap.mainUsdcUnits + snap.vaultUsdcUnits) / 1e6,
+    Number(snap.vaultUsdcUnits) / 1e6
+  );
 }
 
 export function getCachedBalances(): CachedBalanceSnapshot | null {
   try {
     const raw = localStorage.getItem(KEYS.cachedBalances);
     if (!raw) return null;
-    const parsed = JSON.parse(raw) as {
-      eoaWei?: string;
-      vaultWei?: string;
-      pendingText?: string;
-      updatedAt?: number;
-    };
+    const p = JSON.parse(raw) as Record<string, string | number | undefined>;
     return {
-      eoaWei: BigInt(parsed.eoaWei || '0'),
-      vaultWei: BigInt(parsed.vaultWei || '0'),
-      pendingText: parsed.pendingText || 'None',
-      updatedAt: parsed.updatedAt || Date.now(),
+      mainSolLamports: BigInt(p.mainSolLamports || '0'),
+      mainUsdcUnits: BigInt(p.mainUsdcUnits || '0'),
+      vaultSolLamports: BigInt(p.vaultSolLamports || '0'),
+      vaultUsdcUnits: BigInt(p.vaultUsdcUnits || '0'),
+      updatedAt: Number(p.updatedAt || Date.now()),
     };
   } catch {
     return null;
@@ -673,9 +701,11 @@ function makeSaltHex(): string {
   if (typeof window !== 'undefined' && window.crypto?.getRandomValues) {
     const bytes = new Uint8Array(16);
     window.crypto.getRandomValues(bytes);
-    return toHex(bytes);
+    return Array.from(bytes)
+      .map((b) => b.toString(16).padStart(2, '0'))
+      .join('');
   }
-  return `0x${Date.now().toString(16)}${Math.random().toString(16).slice(2)}`;
+  return `${Date.now().toString(16)}${Math.random().toString(16).slice(2)}`;
 }
 
 export function validatePassword(pw: string): string | null {
@@ -693,7 +723,7 @@ export function setWalletPassword(pw: string): void {
   const err = validatePassword(pw);
   if (err) throw new Error(err);
   const salt = makeSaltHex();
-  const hash = keccak256(toBytes(`${salt}:${pw}`));
+  const hash = hashSha256Hex(`${salt}:${pw}`);
   localStorage.setItem(KEYS.pwSalt, salt);
   localStorage.setItem(KEYS.pwHash, hash);
   void dbSetKv(KEYS.pwSalt, salt);
@@ -704,7 +734,7 @@ export function verifyWalletPassword(pw: string): boolean {
   const salt = localStorage.getItem(KEYS.pwSalt);
   const hash = localStorage.getItem(KEYS.pwHash);
   if (!salt || !hash || !pw) return false;
-  return keccak256(toBytes(`${salt}:${pw}`)) === hash;
+  return hashSha256Hex(`${salt}:${pw}`) === hash;
 }
 
 export function unlockWalletWithPassword(pw: string): WalletRecord {
@@ -734,21 +764,21 @@ export function getNotifications(): WalletNotification[] {
 export function addNotification(
   entry: Omit<WalletNotification, 'id' | 'time' | 'read'>
 ): WalletNotification[] {
-  const current = getNotifications();
+  const list = getNotifications();
   const item: WalletNotification = {
     ...entry,
-    id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+    id: `${Date.now()}-${Math.random().toString(16).slice(2, 7)}`,
     time: Date.now(),
     read: false,
   };
-  const next = [item, ...current].slice(0, 40);
+  const next = [item, ...list].slice(0, 40);
   writeJson(KEYS.notifications, next);
   void dbReplaceStore('notifications', next as unknown as Record<string, unknown>[]);
   return next;
 }
 
 export function markAllNotificationsRead(): WalletNotification[] {
-  const next = getNotifications().map((n) => (n.read ? n : { ...n, read: true }));
+  const next = getNotifications().map((n) => ({ ...n, read: true }));
   writeJson(KEYS.notifications, next);
   void dbReplaceStore('notifications', next as unknown as Record<string, unknown>[]);
   return next;
@@ -775,7 +805,7 @@ export async function hydrateLocalDatabase(): Promise<{
   try {
     const [kvRows, sentRows, inboxRows, notifRows, nonceRows, dirRows, outboxRows] = await Promise.all([
       dbGetAll<{ key: string; value: string }>('kv'),
-      dbGetAll<SentEntry>('sent_vouchers'),
+      dbGetAll<SentEntry>('sent_relics'),
       dbGetAll<InboxEntry>('inbox'),
       dbGetAll<WalletNotification>('notifications'),
       dbGetAll<{ key: string }>('seen_nonces'),
@@ -789,18 +819,17 @@ export async function hydrateLocalDatabase(): Promise<{
       }
     }
 
-    // Backfill IndexedDB if localStorage already has data before DB init
     const mirrorKeys = [
-      KEYS.burnerPk,
+      KEYS.secretKey,
       KEYS.mnemonic,
       KEYS.walletOpened,
       KEYS.username,
       KEYS.relicCounter,
-      KEYS.vaultAddress,
       KEYS.pwSalt,
       KEYS.pwHash,
       KEYS.cachedBalances,
       KEYS.balanceHistory,
+      KEYS.vaultNonce,
     ];
     for (const k of mirrorKeys) {
       const val = localStorage.getItem(k);
@@ -819,13 +848,13 @@ export async function hydrateLocalDatabase(): Promise<{
       writeJson(KEYS.outbox, outboxRows);
     }
 
-    if (sentRows.length > 0 && getSentVouchers().length === 0) {
+    if (sentRows.length > 0 && getSentRelics().length === 0) {
       const clean = [...sentRows].sort((a, b) => b.createdAt - a.createdAt);
       writeJson(KEYS.sent, clean);
-    } else if (getSentVouchers().length > 0 && sentRows.length === 0) {
+    } else if (getSentRelics().length > 0 && sentRows.length === 0) {
       await dbReplaceStore(
-        'sent_vouchers',
-        getSentVouchers().map((item, idx) => ({
+        'sent_relics',
+        getSentRelics().map((item, idx) => ({
           ...item,
           id: item.id || `${item.payload.fingerprint}-${item.createdAt}-${idx}`,
         }))

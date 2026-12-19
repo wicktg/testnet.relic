@@ -8,22 +8,23 @@ export function formatShortError(input: unknown): string {
   if (lower.includes('at least 8')) return 'Use at least 8 characters.';
   if (lower.includes('do not match')) return 'Entered passwords do not match.';
   if (lower.includes('word #') || lower.includes('backup')) return 'Selected recovery words do not match.';
-  if (lower.includes('private key') || lower.includes('12-word')) return 'Enter a valid phrase or private key.';
-  if (lower.includes('receiver') || lower.includes('destination') || lower.includes('address')) {
-    return 'Enter a valid 0x wallet address.';
+  if (lower.includes('private key') || lower.includes('12-word') || lower.includes('base58')) {
+    return 'Enter a valid phrase or Solana key.';
   }
-  if (lower.includes('insufficient') || lower.includes('exceeds balance')) {
-    return 'Not enough ETH for this move.';
+  if (lower.includes('receiver') || lower.includes('destination') || lower.includes('solana address') || lower.includes('invalid public key')) {
+    return 'Enter a valid Solana wallet address.';
   }
-  if (lower.includes('user rejected') || lower.includes('denied')) return 'Action was cancelled in wallet.';
+  if (lower.includes('insufficient') || lower.includes('exceeds') || lower.includes('0x1')) {
+    return 'Not enough SOL or USDC balance.';
+  }
+  if (lower.includes('429') || lower.includes('airdrop') || lower.includes('rate limit')) {
+    return 'Solana faucet busy. Try again shortly.';
+  }
   if (lower.includes('expired') || lower.includes('ttl')) return 'This Relic has already expired.';
   if (lower.includes('already') || lower.includes('replay') || lower.includes('nonce')) {
-    return 'This payment was already used.';
+    return 'Relic already claimed or used.';
   }
-  if (lower.includes('signature') || lower.includes('invalid')) return 'Invalid payment or signature.';
-  if (lower.includes('camera') || lower.includes('permission')) return 'Camera permission blocked. Check settings.';
-  if (lower.includes('delay') || lower.includes('wait')) return 'Wait for 2 minute timer first.';
-  if (lower.includes('no pending')) return 'No unlocked ETH ready to withdraw.';
+  if (lower.includes('signature') || lower.includes('invalid')) return 'Invalid Relic or signature.';
   if (lower.includes('amount') || lower.includes('zero')) return 'Enter an amount greater than zero.';
   if (lower.includes('network') || lower.includes('fetch') || lower.includes('offline')) {
     return 'No internet connection right now.';

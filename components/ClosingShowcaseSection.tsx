@@ -1,6 +1,6 @@
 import Link from 'next/link';
 import { ArrowRight, Smartphone } from 'lucide-react';
-import { EthSymbol } from './RelicBrandIcons';
+import { SolSymbol, UsdcSymbol } from './RelicBrandIcons';
 
 export function ClosingShowcaseSection() {
   return (
@@ -17,11 +17,11 @@ export function ClosingShowcaseSection() {
           <h2 className="mx-auto max-w-[660px] text-[2.25rem] font-semibold leading-[1.06] tracking-[-0.038em] text-white sm:text-[3.4rem]">
             The rise <span className="text-white/75">of offline</span>
             <br />
-            <span className="text-white/75">payments</span> begins here
+            <span className="text-white/75">Solana payments</span> begins here
           </h2>
 
           <p className="mx-auto mt-4 max-w-[430px] text-[14px] leading-relaxed text-white/85">
-            Open your mobile wallet and send anywhere, with or without internet.
+            Open your mobile wallet and move SOL or USDC anywhere, with or without internet.
           </p>
 
           <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
@@ -33,12 +33,12 @@ export function ClosingShowcaseSection() {
               <span>Open Mobile Wallet</span>
             </Link>
             <a
-              href="https://explorer.testnet.chain.robinhood.com/address/0xf6bc71f9bd2f01f638d236f7e643707628dd28f8"
+              href="https://explorer.solana.com/?cluster=devnet"
               target="_blank"
               rel="noreferrer"
               className="inline-flex items-center gap-2 rounded-full border border-white/80 bg-white/90 px-5 py-2.5 text-[13px] font-semibold text-[#472d1f] shadow-lg backdrop-blur-md transition hover:bg-white"
             >
-              <span>Inspect Vault</span>
+              <span>Solana Explorer</span>
               <ArrowRight className="h-3.5 w-3.5" />
             </a>
           </div>
@@ -51,7 +51,7 @@ export function ClosingShowcaseSection() {
             {/* Card 1 */}
             <div className="hidden rounded-[18px] border border-white/50 bg-white/88 p-4 text-left text-[#1c1714] shadow-xl backdrop-blur-md lg:block lg:[transform:rotateY(20deg)_translateY(14px)]">
               <div className="text-[10px] font-semibold uppercase tracking-wider text-[#7c6a5e]">
-                Live Escrow
+                Solana Vault
               </div>
               <div className="mt-2 flex h-16 items-end gap-1.5">
                 <span className="h-7 w-2.5 rounded-full bg-[#7a543e]/35" />
@@ -59,7 +59,7 @@ export function ClosingShowcaseSection() {
                 <span className="h-12 w-2.5 rounded-full bg-[#7a543e]/80" />
                 <span className="h-14 w-2.5 rounded-full bg-[#593a29]" />
               </div>
-              <div className="mt-2 text-[11px] font-semibold text-[#1c1714]">Vault Backed</div>
+              <div className="mt-2 text-[11px] font-semibold text-[#1c1714]">Durable Nonce</div>
             </div>
 
             {/* Card 2 */}
@@ -84,12 +84,12 @@ export function ClosingShowcaseSection() {
                 Relic Mobile
               </div>
               <div className="mt-1.5 text-[16px] font-semibold leading-snug">
-                Move funds without signal effortlessly
+                Move SOL without signal effortlessly
               </div>
               <div className="mt-5 text-[11px] text-white/75">Locked Balance</div>
               <div className="mt-0.5 inline-flex items-center gap-1.5 text-[22px] font-semibold tracking-tight tabular-nums">
-                <EthSymbol className="h-4.5 w-4.5 text-[#e8d5c2]" />
-                <span>0.0020</span>
+                <SolSymbol className="h-4.5 w-4.5 text-[#e8d5c2]" />
+                <span>1.250</span>
               </div>
             </div>
 
@@ -99,20 +99,20 @@ export function ClosingShowcaseSection() {
                 Receiver
               </div>
               <div className="mt-1 text-[15px] font-semibold">Crack &amp; Claim</div>
-              <div className="mt-5 text-[11px] text-white/75">Relic Value</div>
+              <div className="mt-5 text-[11px] text-white/75">USDC Relic</div>
               <div className="mt-0.5 inline-flex items-center gap-1 font-mono-code text-[17px] font-semibold tabular-nums">
-                <EthSymbol className="h-4 w-4 text-[#f5e7d8]" />
-                <span>0.0005</span>
+                <UsdcSymbol className="h-4 w-4 text-[#f5e7d8]" />
+                <span>25.00</span>
               </div>
             </div>
 
             {/* Card 5 */}
             <div className="hidden rounded-[18px] border border-white/50 bg-white/88 p-4 text-left text-[#1c1714] shadow-xl backdrop-blur-md lg:block lg:[transform:rotateY(-20deg)_translateY(14px)]">
               <div className="text-[10px] font-semibold uppercase tracking-wider text-[#7c6a5e]">
-                Protection
+                Assets
               </div>
-              <div className="mt-2 text-[18px] font-semibold tabular-nums text-[#1c1714]">2 min</div>
-              <div className="mt-1 text-[11px] text-[#6b5e54]">Safety withdrawal wait</div>
+              <div className="mt-2 text-[17px] font-semibold text-[#1c1714]">SOL &amp; USDC</div>
+              <div className="mt-1 text-[11px] text-[#6b5e54]">Only coins supported</div>
             </div>
           </div>
         </div>

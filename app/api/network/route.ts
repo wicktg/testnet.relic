@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { isAddress } from 'viem';
+import { isValidSolanaAddress } from '@shared/relic.mjs';
 import {
   cleanUsername,
   getDirectoryByAddress,
@@ -24,6 +24,8 @@ export async function GET(req: NextRequest) {
     const cfg = getRedisConfig();
     return NextResponse.json({
       ok: true,
+      network: 'solana-devnet',
+      assets: ['SOL', 'USDC'],
       storageMode: getStorageBackendMode(),
       kvSource: cfg?.keySource || null,
     });
@@ -38,7 +40,7 @@ export async function GET(req: NextRequest) {
         found ? { found: true, username: found.username, address: found.address } : { found: false, username: q }
       );
     }
-    if (addr && isAddress(addr)) {
+    if (addr && isValidSolanaAddress(addr)) {
       const match = await getDirectoryByAddress(addr);
       return NextResponse.json(
         match ? { found: true, username: match.username, address: match.address } : { found: false }
@@ -50,8 +52,8 @@ export async function GET(req: NextRequest) {
 
   if (type === 'sync') {
     const addr = req.nextUrl.searchParams.get('address') || '';
-    if (!addr || !isAddress(addr)) {
-      return NextResponse.json({ error: 'Invalid address.' }, { status: 400 });
+    if (!addr || !isValidSolanaAddress(addr)) {
+      return NextResponse.json({ error: 'Invalid Solana address.' }, { status: 400 });
     }
     const [incoming, outgoing] = await Promise.all([
       listRelics({ receiver: addr }),

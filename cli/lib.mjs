@@ -1,13 +1,22 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts';
+import {
+  deriveWalletsFromMnemonic,
+  generateNewSolanaMnemonic,
+} from '../shared/relic.mjs';
 
-export * from '../shared/voucher.mjs';
+export * from '../shared/relic.mjs';
 
 export function createWalletRecord() {
-  const privateKey = generatePrivateKey();
-  const account = privateKeyToAccount(privateKey);
-  return { address: account.address, privateKey };
+  const mnemonic = generateNewSolanaMnemonic();
+  const derived = deriveWalletsFromMnemonic(mnemonic);
+  return {
+    mnemonic: derived.mnemonic,
+    address: derived.address,
+    vaultAddress: derived.vaultAddress,
+    secretKeyBase58: derived.secretKeyBase58,
+    vaultSecretKeyBase58: derived.vaultSecretKeyBase58,
+  };
 }
 
 export function loadJson(filePath, fallback = null) {
@@ -18,16 +27,4 @@ export function loadJson(filePath, fallback = null) {
 export function saveJson(filePath, data) {
   fs.mkdirSync(path.dirname(filePath), { recursive: true });
   fs.writeFileSync(filePath, JSON.stringify(data, null, 2) + '\n', 'utf8');
-}
-
-export function loadVaultArtifact(rootDir = process.cwd()) {
-  const artifactPath = path.join(rootDir, 'out', 'RelicVault.sol', 'RelicVault.json');
-  if (!fs.existsSync(artifactPath)) {
-    throw new Error(`Compiled artifact not found at ${artifactPath}. Run forge build first.`);
-  }
-  const artifact = JSON.parse(fs.readFileSync(artifactPath, 'utf8'));
-  return {
-    abi: artifact.abi,
-    bytecode: artifact.bytecode.object,
-  };
 }

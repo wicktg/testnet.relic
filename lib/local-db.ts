@@ -1,9 +1,9 @@
-const DB_NAME = 'relic_wallet_db';
-const DB_VERSION = 2;
+const DB_NAME = 'relic_solana_db';
+const DB_VERSION = 1;
 
 export type RelicStoreName =
   | 'kv'
-  | 'sent_vouchers'
+  | 'sent_relics'
   | 'inbox'
   | 'notifications'
   | 'seen_nonces'
@@ -12,7 +12,7 @@ export type RelicStoreName =
 
 const STORES: RelicStoreName[] = [
   'kv',
-  'sent_vouchers',
+  'sent_relics',
   'inbox',
   'notifications',
   'seen_nonces',
@@ -39,8 +39,8 @@ export function openRelicDb(): Promise<IDBDatabase | null> {
         if (!db.objectStoreNames.contains('kv')) {
           db.createObjectStore('kv', { keyPath: 'key' });
         }
-        if (!db.objectStoreNames.contains('sent_vouchers')) {
-          db.createObjectStore('sent_vouchers', { keyPath: 'id' });
+        if (!db.objectStoreNames.contains('sent_relics')) {
+          db.createObjectStore('sent_relics', { keyPath: 'id' });
         }
         if (!db.objectStoreNames.contains('inbox')) {
           db.createObjectStore('inbox', { keyPath: 'id' });
@@ -115,19 +115,19 @@ export async function dbDeleteKv(key: string): Promise<void> {
   });
 }
 
-export async function dbReplaceStore<T extends Record<string, unknown>>(
+export async function dbReplaceStore(
   store: RelicStoreName,
-  records: T[]
+  items: Record<string, unknown>[]
 ): Promise<void> {
   const db = await openRelicDb();
   if (!db) return;
   await new Promise<void>((resolve) => {
     try {
       const tx = db.transaction(store, 'readwrite');
-      const os = tx.objectStore(store);
-      os.clear();
-      for (const item of records) {
-        os.put(item);
+      const obj = tx.objectStore(store);
+      obj.clear();
+      for (const item of items) {
+        obj.put(item);
       }
       tx.oncomplete = () => resolve();
       tx.onerror = () => resolve();
@@ -143,8 +143,8 @@ export async function dbClearAll(): Promise<void> {
   await new Promise<void>((resolve) => {
     try {
       const tx = db.transaction(STORES, 'readwrite');
-      for (const name of STORES) {
-        tx.objectStore(name).clear();
+      for (const s of STORES) {
+        tx.objectStore(s).clear();
       }
       tx.oncomplete = () => resolve();
       tx.onerror = () => resolve();

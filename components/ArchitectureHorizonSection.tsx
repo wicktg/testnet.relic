@@ -2,11 +2,12 @@ import Link from 'next/link';
 import { ArrowRight } from 'lucide-react';
 import {
   ActivityVaultStoneIcon,
-  EthSymbol,
   RelicCrystalNavIcon,
   RelicLockIcon,
   RelicNetworkStoneIcon,
   RelicShieldSolidIcon,
+  SolSymbol,
+  UsdcSymbol,
 } from './RelicBrandIcons';
 
 export function ArchitectureHorizonSection() {
@@ -25,13 +26,14 @@ export function ArchitectureHorizonSection() {
           <div>
             <span className="inline-flex items-center gap-2 rounded-full border border-white/25 bg-white/10 px-3.5 py-1 text-[11.5px] font-medium text-[#e8d5c2] backdrop-blur-md">
               <RelicNetworkStoneIcon className="h-3.5 w-3.5" />
-              <span>Protocol Architecture</span>
+              <span>Solana Architecture</span>
             </span>
 
             <h2 className="mt-5 max-w-[540px] text-[2.2rem] font-semibold leading-[1.06] tracking-[-0.035em] sm:text-[3.2rem]">
               Built to move{' '}
-              <span className="inline-flex items-center align-baseline">
-                <EthSymbol className="mx-1 inline h-8 w-8 text-[#e8d5c2]" />
+              <span className="inline-flex items-center gap-1.5 align-baseline">
+                <SolSymbol className="inline h-8 w-8 text-[#e8d5c2]" />
+                <UsdcSymbol className="inline h-8 w-8 text-[#e8d5c2]" />
               </span>
               <br />
               across zero-signal
@@ -43,7 +45,7 @@ export function ArchitectureHorizonSection() {
           <div className="max-w-[360px]">
             <div className="mb-5 h-px w-full bg-white/25" />
             <p className="text-[14px] leading-relaxed text-[#ddd1c7]">
-              Send face to face when mobile towers drop. Every signed Relic guarantees escrow coverage on-chain before anyone even reconnects.
+              Send Solana or USDC face to face when mobile data drops. Durable nonces keep signed transactions valid until either party reconnects.
             </p>
             <div className="mt-6">
               <Link
@@ -60,7 +62,7 @@ export function ArchitectureHorizonSection() {
         </div>
       </div>
 
-      {/* Expanded 3-Pillar Architecture Flow */}
+      {/* Expanded 3-Pillar Architecture Grid */}
       <div className="mt-6 grid gap-5 md:grid-cols-3">
         <article className="relative overflow-hidden rounded-[26px] border border-[#e6ded4] bg-white p-6">
           <div
@@ -79,16 +81,20 @@ export function ArchitectureHorizonSection() {
             </div>
 
             <h3 className="mt-5 text-[1.15rem] font-semibold tracking-[-0.02em] text-[#1c1714]">
-              Escrowed Vault Contract
+              Durable Nonce Vaults
             </h3>
             <p className="mt-2 text-[13.5px] leading-relaxed text-[#6b5e54]">
-              Sender balances sit locked inside the audited RelicVault smart contract. Withdrawals require a 2-minute safety exit delay so pending offline payments cannot be rugged.
+              Normal Solana transactions expire within seconds. Locking funds initializes an on-chain durable nonce account so offline Relics stay broadcastable indefinitely.
             </p>
 
-            {/* Custom coded Vault vs Delay Pill */}
             <div className="mt-5 flex items-center justify-between rounded-[16px] border border-[#ede5dc] bg-[#faf8f5] px-3.5 py-2.5 text-[12px]">
-              <span className="font-medium text-[#6b5e54]">Safety exit wait</span>
-              <span className="font-semibold text-[#593a29]">2 minutes</span>
+              <span className="font-medium text-[#6b5e54]">Supported coins</span>
+              <span className="inline-flex items-center gap-1.5 font-semibold text-[#593a29]">
+                <SolSymbol className="h-3.5 w-3.5" />
+                <span>SOL ·</span>
+                <UsdcSymbol className="h-3.5 w-3.5" />
+                <span>USDC</span>
+              </span>
             </div>
           </div>
         </article>
@@ -110,15 +116,15 @@ export function ArchitectureHorizonSection() {
             </div>
 
             <h3 className="mt-5 text-[1.15rem] font-semibold tracking-[-0.02em] text-[#1c1714]">
-              Local Keys &amp; Smart Detection
+              Ed25519 Keys &amp; Smart Detection
             </h3>
             <p className="mt-2 text-[13.5px] leading-relaxed text-[#6b5e54]">
-              Private keys stay encrypted inside your phone browser database. When signal drops, Send automatically switches into offline Relic mode with zero manual toggles.
+              Standard Solana keys stay encrypted inside your browser database. When offline, Send switches automatically into Relic signing without any extra switches.
             </p>
 
             <div className="mt-5 flex items-center justify-between rounded-[16px] border border-[#ede5dc] bg-[#faf8f5] px-3.5 py-2.5 text-[12px]">
               <span className="font-medium text-[#6b5e54]">Replay protection</span>
-              <span className="font-semibold text-[#593a29]">Unique nonces</span>
+              <span className="font-semibold text-[#593a29]">Nonce lock</span>
             </div>
           </div>
         </article>
@@ -140,17 +146,17 @@ export function ArchitectureHorizonSection() {
             </div>
 
             <h3 className="mt-5 text-[1.15rem] font-semibold tracking-[-0.02em] text-[#1c1714]">
-              Persistent Sync &amp; Settlement
+              Persistent Relay &amp; SPL Claim
             </h3>
             <p className="mt-2 text-[13.5px] leading-relaxed text-[#6b5e54]">
-              Usernames resolve cleanly without pasting hex strings. Offline Relics queue locally and flush automatically through persistent cloud relay when back online.
+              Usernames resolve without copying Solana public keys. Sender vaults cover network fees and token account creation automatically when claiming USDC.
             </p>
 
             <div className="mt-5 flex items-center justify-between rounded-[16px] border border-[#ede5dc] bg-[#faf8f5] px-3.5 py-2.5 text-[12px]">
               <span className="font-medium text-[#6b5e54]">Settlement chain</span>
               <span className="inline-flex items-center gap-1 font-semibold text-[#593a29]">
-                <EthSymbol className="h-3.5 w-3.5" />
-                <span>Robinhood</span>
+                <SolSymbol className="h-3.5 w-3.5" />
+                <span>Solana Devnet</span>
               </span>
             </div>
           </div>
@@ -162,9 +168,10 @@ export function ArchitectureHorizonSection() {
         <div className="grid items-center gap-4 text-center md:grid-cols-5">
           <div className="rounded-[16px] border border-white bg-white/85 px-4 py-3">
             <div className="text-[11px] font-semibold uppercase tracking-wider text-[#7c6a5e]">1. Fund</div>
-            <div className="mt-1 inline-flex items-center gap-1 text-[13px] font-semibold text-[#1c1714]">
+            <div className="mt-1 inline-flex items-center gap-1.5 text-[13px] font-semibold text-[#1c1714]">
               <span>Lock</span>
-              <EthSymbol className="h-3.5 w-3.5 text-[#593a29]" />
+              <SolSymbol className="h-3.5 w-3.5 text-[#593a29]" />
+              <UsdcSymbol className="h-3.5 w-3.5 text-[#593a29]" />
             </div>
           </div>
 

@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { getAddress, isAddress } from 'viem';
+import { isValidSolanaAddress, normalizeSolanaAddress, type RelicAsset } from '@shared/relic.mjs';
 
 export interface DirectoryUser {
   username: string;
@@ -13,10 +13,11 @@ export interface RelayedRelic {
   id: string;
   relicName: string;
   relicNumber: number;
+  asset: RelicAsset;
   sender: string;
   receiver: string;
   receiverUsername?: string;
-  amountWei: string;
+  amountBaseUnits: string;
   payload: Record<string, unknown>;
   status: 'pending' | 'claimed';
   claimTx?: string;
@@ -31,12 +32,12 @@ interface StoreShape {
   lastRelicNumber: number;
 }
 
-const MEMORY_GLOBAL = globalThis as typeof globalThis & { __relicServerStore?: StoreShape };
+const MEMORY_GLOBAL = globalThis as typeof globalThis & { __relicSolanaServerStore?: StoreShape };
 
-const REDIS_USERS_KEY = 'relic:v1:users';
-const REDIS_ADDRS_KEY = 'relic:v1:addrs';
-const REDIS_RELICS_KEY = 'relic:v1:relics';
-const REDIS_LAST_NUM_KEY = 'relic:v1:last_num';
+const REDIS_USERS_KEY = 'relic:sol:v1:users';
+const REDIS_ADDRS_KEY = 'relic:sol:v1:addrs';
+const REDIS_RELICS_KEY = 'relic:sol:v1:relics';
+const REDIS_LAST_NUM_KEY = 'relic:sol:v1:last_num';
 
 export function getRedisConfig(): { url: string; token: string; keySource: string } | null {
   const candidates: Array<[string, string]> = [
@@ -121,9 +122,9 @@ async function redisPipeline(commands: Array<Array<string | number>>): Promise<u
 
 function getLocalStorePath(): string {
   if (process.env.VERCEL) {
-    return path.join(os.tmpdir(), 'relic-network-store.json');
+    return path.join(os.tmpdir(), 'relic-solana-store.json');
   }
-  return path.join(process.cwd(), '.relic', 'network-store.json');
+  return path.join(process.cwd(), '.relic', 'solana-network-store.json');
 }
 
 function defaultStore(): StoreShape {
@@ -135,29 +136,29 @@ function defaultStore(): StoreShape {
 }
 
 export function readLocalFallbackStore(): StoreShape {
-  if (MEMORY_GLOBAL.__relicServerStore) {
-    return MEMORY_GLOBAL.__relicServerStore;
+  if (MEMORY_GLOBAL.__relicSolanaServerStore) {
+    return MEMORY_GLOBAL.__relicSolanaServerStore;
   }
   try {
     const file = getLocalStorePath();
     if (fs.existsSync(file)) {
       const parsed = JSON.parse(fs.readFileSync(file, 'utf8')) as StoreShape;
-      MEMORY_GLOBAL.__relicServerStore = {
+      MEMORY_GLOBAL.__relicSolanaServerStore = {
         users: parsed.users || {},
         relics: Array.isArray(parsed.relics) ? parsed.relics : [],
         lastRelicNumber: typeof parsed.lastRelicNumber === 'number' ? parsed.lastRelicNumber : 0,
       };
-      return MEMORY_GLOBAL.__relicServerStore;
+      return MEMORY_GLOBAL.__relicSolanaServerStore;
     }
   } catch {
     // Fallback to memory store
   }
-  MEMORY_GLOBAL.__relicServerStore = defaultStore();
-  return MEMORY_GLOBAL.__relicServerStore;
+  MEMORY_GLOBAL.__relicSolanaServerStore = defaultStore();
+  return MEMORY_GLOBAL.__relicSolanaServerStore;
 }
 
 export function writeLocalFallbackStore(next: StoreShape): void {
-  MEMORY_GLOBAL.__relicServerStore = next;
+  MEMORY_GLOBAL.__relicSolanaServerStore = next;
   try {
     const file = getLocalStorePath();
     fs.mkdirSync(path.dirname(file), { recursive: true });
@@ -207,8 +208,8 @@ export async function getDirectoryUser(usernameRaw: string): Promise<DirectoryUs
 }
 
 export async function getDirectoryByAddress(addressRaw: string): Promise<DirectoryUser | null> {
-  if (!isAddress(addressRaw)) return null;
-  const norm = getAddress(addressRaw).toLowerCase();
+  if (!isValidSolanaAddress(addressRaw)) return null;
+  const norm = normalizeSolanaAddress(addressRaw);
 
   if (getRedisConfig()) {
     const username = await redisExec<string | null>(['HGET', REDIS_ADDRS_KEY, norm]);
@@ -217,7 +218,7 @@ export async function getDirectoryByAddress(addressRaw: string): Promise<Directo
   }
 
   const store = readLocalFallbackStore();
-  const match = Object.values(store.users).find((u) => u.address.toLowerCase() === norm);
+  const match = Object.values(store.users).find((u) => u.address === norm);
   return match || null;
 }
 
@@ -249,28 +250,27 @@ export async function upsertDirectoryUser(
   if (!/^[a-z0-9_]{3,18}$/.test(username)) {
     return { ok: false, status: 400, error: 'Username must be 3-18 letters, numbers, or underscores.' };
   }
-  if (!isAddress(addressTrimmed)) {
-    return { ok: false, status: 400, error: 'Invalid wallet address.' };
+  if (!isValidSolanaAddress(addressTrimmed)) {
+    return { ok: false, status: 400, error: 'Invalid Solana wallet address.' };
   }
 
-  const checksummed = getAddress(addressTrimmed);
-  const normAddr = checksummed.toLowerCase();
+  const normalizedAddr = normalizeSolanaAddress(addressTrimmed);
   const record: DirectoryUser = {
     username,
-    address: checksummed,
+    address: normalizedAddr,
     updatedAt: Date.now(),
   };
 
   if (getRedisConfig()) {
     const [existingUserRaw, prevUsername] = (await redisPipeline([
       ['HGET', REDIS_USERS_KEY, username],
-      ['HGET', REDIS_ADDRS_KEY, normAddr],
+      ['HGET', REDIS_ADDRS_KEY, normalizedAddr],
     ])) as [string | null, string | null];
 
     if (existingUserRaw) {
       try {
         const existing = JSON.parse(existingUserRaw) as DirectoryUser;
-        if (existing.address.toLowerCase() !== normAddr) {
+        if (existing.address !== normalizedAddr) {
           return { ok: false, status: 409, error: 'Username is already taken.' };
         }
       } catch {
@@ -283,25 +283,25 @@ export async function upsertDirectoryUser(
       cmds.push(['HDEL', REDIS_USERS_KEY, prevUsername]);
     }
     cmds.push(['HSET', REDIS_USERS_KEY, username, JSON.stringify(record)]);
-    cmds.push(['HSET', REDIS_ADDRS_KEY, normAddr, username]);
+    cmds.push(['HSET', REDIS_ADDRS_KEY, normalizedAddr, username]);
     await redisPipeline(cmds);
-    return { ok: true, username, address: checksummed };
+    return { ok: true, username, address: normalizedAddr };
   }
 
   const store = readLocalFallbackStore();
   const existing = store.users[username];
-  if (existing && existing.address.toLowerCase() !== normAddr) {
+  if (existing && existing.address !== normalizedAddr) {
     return { ok: false, status: 409, error: 'Username is already taken.' };
   }
   for (const [key, val] of Object.entries(store.users)) {
-    if (val.address.toLowerCase() === normAddr && key !== username) {
+    if (val.address === normalizedAddr && key !== username) {
       delete store.users[key];
     }
   }
   store.users[username] = record;
   writeLocalFallbackStore(store);
 
-  return { ok: true, username, address: checksummed };
+  return { ok: true, username, address: normalizedAddr };
 }
 
 export async function listRelics(filters?: {
@@ -309,9 +309,13 @@ export async function listRelics(filters?: {
   sender?: string;
 }): Promise<{ relics: RelayedRelic[]; lastRelicNumber: number }> {
   const receiverNorm =
-    filters?.receiver && isAddress(filters.receiver) ? getAddress(filters.receiver).toLowerCase() : null;
+    filters?.receiver && isValidSolanaAddress(filters.receiver)
+      ? normalizeSolanaAddress(filters.receiver)
+      : null;
   const senderNorm =
-    filters?.sender && isAddress(filters.sender) ? getAddress(filters.sender).toLowerCase() : null;
+    filters?.sender && isValidSolanaAddress(filters.sender)
+      ? normalizeSolanaAddress(filters.sender)
+      : null;
 
   if (getRedisConfig()) {
     const [rawRelics, rawLastNum] = (await redisPipeline([
@@ -330,10 +334,10 @@ export async function listRelics(filters?: {
     }
     list.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
     if (receiverNorm) {
-      list = list.filter((r) => r.receiver.toLowerCase() === receiverNorm);
+      list = list.filter((r) => r.receiver === receiverNorm);
     }
     if (senderNorm) {
-      list = list.filter((r) => r.sender.toLowerCase() === senderNorm);
+      list = list.filter((r) => r.sender === senderNorm);
     }
 
     return {
@@ -345,10 +349,10 @@ export async function listRelics(filters?: {
   const store = readLocalFallbackStore();
   let list = store.relics;
   if (receiverNorm) {
-    list = list.filter((r) => r.receiver.toLowerCase() === receiverNorm);
+    list = list.filter((r) => r.receiver === receiverNorm);
   }
   if (senderNorm) {
-    list = list.filter((r) => r.sender.toLowerCase() === senderNorm);
+    list = list.filter((r) => r.sender === senderNorm);
   }
   return {
     relics: list.slice(0, 60),
@@ -362,19 +366,21 @@ export async function saveRelayedRelic(
   if (!body.id || !body.relicName || !body.sender || !body.receiver || !body.payload) {
     return { ok: false, status: 400, error: 'Missing required Relic fields.' };
   }
-  if (!isAddress(body.sender) || !isAddress(body.receiver)) {
-    return { ok: false, status: 400, error: 'Invalid sender or receiver address.' };
+  if (!isValidSolanaAddress(body.sender) || !isValidSolanaAddress(body.receiver)) {
+    return { ok: false, status: 400, error: 'Invalid Solana sender or receiver address.' };
   }
 
+  const asset: RelicAsset = body.asset === 'USDC' ? 'USDC' : 'SOL';
   const num = typeof body.relicNumber === 'number' ? body.relicNumber : Date.now() % 9000;
   const entry: RelayedRelic = {
     id: body.id,
     relicName: body.relicName,
     relicNumber: num,
-    sender: getAddress(body.sender),
-    receiver: getAddress(body.receiver),
+    asset,
+    sender: normalizeSolanaAddress(body.sender),
+    receiver: normalizeSolanaAddress(body.receiver),
     receiverUsername: body.receiverUsername,
-    amountWei: String(body.amountWei || '0'),
+    amountBaseUnits: String(body.amountBaseUnits || '0'),
     payload: body.payload,
     status: body.status === 'claimed' ? 'claimed' : 'pending',
     claimTx: body.claimTx,

@@ -1,42 +1,50 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { privateKeyToAccount } from 'viem/accounts';
-import { parseEther } from 'viem';
+import { Keypair, Transaction } from '@solana/web3.js';
 import {
-  CHAIN_ID,
-  signVoucherOffline,
-  verifyVoucherOffline,
-  voucherFingerprint,
-  computeVoucherDigest,
+  PROTOCOL_NETWORK,
+  buildSignedDurableRelicTx,
+  deriveWalletsFromMnemonic,
+  deriveWalletsFromSecretKey,
+  generateNewSolanaMnemonic,
+  parseAssetAmount,
+  signRelicOffline,
+  verifyRelicOffline,
 } from './lib.mjs';
 
-const SENDER_PK = '0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80';
-const RECEIVER_PK = '0x59c6995e998f97a5a0044966f0945389dc9e86dae88c7a8412f4603b6b78690d';
-const VAULT = '0x1111111111111111111111111111111111111111';
+const ALICE_MNEMONIC =
+  'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about';
+const BOB_KP = Keypair.generate();
+const NONCE_KP = Keypair.generate();
+const FAKE_BLOCKHASH = Keypair.generate().publicKey.toBase58();
 
-const sender = privateKeyToAccount(SENDER_PK);
-const receiver = privateKeyToAccount(RECEIVER_PK);
+const alice = deriveWalletsFromMnemonic(ALICE_MNEMONIC);
 
-test('offline sign and verify succeeds with zero RPC and deterministic RLC fingerprint', async () => {
+test('offline SOL Relic signing, durable nonce tx embedding, and verification succeed with zero RPC', async () => {
   const now = 1_800_000_000;
-  const payload = await signVoucherOffline({
-    privateKey: SENDER_PK,
-    vaultAddress: VAULT,
-    chainId: CHAIN_ID,
-    receiver: receiver.address,
-    amountWei: parseEther('0.005'),
+  const payload = await signRelicOffline({
+    mainAddress: alice.address,
+    vaultSecretKeyBase58: alice.vaultSecretKeyBase58,
+    receiver: BOB_KP.publicKey.toBase58(),
+    asset: 'SOL',
+    amountBaseUnits: parseAssetAmount('0.25', 'SOL'),
     nonce: 1n,
     expiry: BigInt(now + 600),
+    durableNonceAccount: NONCE_KP.publicKey.toBase58(),
+    durableNonceValue: FAKE_BLOCKHASH,
   });
 
+  assert.equal(payload.asset, 'SOL');
+  assert.equal(payload.network, PROTOCOL_NETWORK);
   assert.match(payload.fingerprint, /^RLC-[0-9A-F]{4}-[0-9A-F]{4}$/);
-  assert.equal(payload.voucher.sender.toLowerCase(), sender.address.toLowerCase());
+  assert.ok(payload.durableTxBase64);
+
+  const decodedTx = Transaction.from(Buffer.from(payload.durableTxBase64, 'base64'));
+  assert.equal(decodedTx.verifySignatures(false), true);
 
   const seen = new Set();
-  const res = await verifyVoucherOffline(payload, {
-    expectedChainId: CHAIN_ID,
-    expectedVault: VAULT,
-    expectedReceiver: receiver.address,
+  const res = await verifyRelicOffline(payload, {
+    expectedReceiver: BOB_KP.publicKey.toBase58(),
     minTtlSeconds: 60,
     nowSeconds: now,
     seenNonces: seen,
@@ -44,100 +52,129 @@ test('offline sign and verify succeeds with zero RPC and deterministic RLC finge
   });
 
   assert.equal(res.valid, true);
-  assert.equal(res.fingerprint, payload.fingerprint);
+  assert.equal(res.hasDurableTx, true);
   assert.equal(seen.size, 1);
-
-  const expectedDigest = computeVoucherDigest(
-    { name: 'Relic', version: '1', chainId: CHAIN_ID, verifyingContract: VAULT },
-    {
-      sender: sender.address,
-      receiver: receiver.address,
-      amount: parseEther('0.005'),
-      nonce: 1n,
-      expiry: BigInt(now + 600),
-    }
-  );
-  assert.equal(voucherFingerprint(expectedDigest), payload.fingerprint);
 });
 
-test('offline verify rejects tampered amount, receiver, or chainId', async () => {
+test('offline USDC Relic signing with 6 decimals + SPL Durable Nonce tx verifies cleanly offline', async () => {
   const now = 1_800_000_000;
-  const payload = await signVoucherOffline({
-    privateKey: SENDER_PK,
-    vaultAddress: VAULT,
-    chainId: CHAIN_ID,
-    receiver: receiver.address,
-    amountWei: parseEther('0.001'),
+  const usdcUnits = parseAssetAmount('12.50', 'USDC');
+  assert.equal(usdcUnits, 12_500_000n);
+
+  const payload = await signRelicOffline({
+    mainAddress: alice.address,
+    vaultSecretKeyBase58: alice.vaultSecretKeyBase58,
+    receiver: BOB_KP.publicKey.toBase58(),
+    asset: 'USDC',
+    amountBaseUnits: usdcUnits,
     nonce: 2n,
+    expiry: BigInt(now + 600),
+    durableNonceAccount: NONCE_KP.publicKey.toBase58(),
+    durableNonceValue: FAKE_BLOCKHASH,
+  });
+
+  assert.equal(payload.asset, 'USDC');
+  assert.equal(payload.decimals, 6);
+  assert.ok(payload.durableTxBase64);
+
+  const res = await verifyRelicOffline(payload, {
+    expectedReceiver: BOB_KP.publicKey.toBase58(),
+    nowSeconds: now,
+  });
+  assert.equal(res.valid, true);
+});
+
+test('offline verify rejects tampered amount, receiver, unsupported asset, or wrong network', async () => {
+  const now = 1_800_000_000;
+  const payload = await signRelicOffline({
+    mainAddress: alice.address,
+    vaultSecretKeyBase58: alice.vaultSecretKeyBase58,
+    receiver: BOB_KP.publicKey.toBase58(),
+    asset: 'USDC',
+    amountBaseUnits: parseAssetAmount('5', 'USDC'),
+    nonce: 3n,
     expiry: BigInt(now + 600),
   });
 
   const tamperedAmt = structuredClone(payload);
-  tamperedAmt.voucher.amount = parseEther('0.009').toString();
-  const r1 = await verifyVoucherOffline(tamperedAmt, { nowSeconds: now, expectedVault: VAULT });
+  tamperedAmt.relic.amount = parseAssetAmount('500', 'USDC').toString();
+  const r1 = await verifyRelicOffline(tamperedAmt, { nowSeconds: now });
   assert.equal(r1.valid, false);
   assert.match(r1.reason, /signature/i);
 
-  const wrongChain = structuredClone(payload);
-  wrongChain.chainId = 1;
-  const r2 = await verifyVoucherOffline(wrongChain, { nowSeconds: now, expectedChainId: CHAIN_ID });
+  const wrongNet = structuredClone(payload);
+  wrongNet.network = 'ethereum-mainnet';
+  const r2 = await verifyRelicOffline(wrongNet, { nowSeconds: now });
   assert.equal(r2.valid, false);
-  assert.match(r2.reason, /chain/i);
+  assert.match(r2.reason, /network/i);
 
-  const r3 = await verifyVoucherOffline(payload, {
-    nowSeconds: now,
-    expectedReceiver: '0x2222222222222222222222222222222222222222',
-  });
+  const wrongReceiver = Keypair.generate().publicKey.toBase58();
+  const r3 = await verifyRelicOffline(payload, { nowSeconds: now, expectedReceiver: wrongReceiver });
   assert.equal(r3.valid, false);
-  assert.match(r3.reason, /receiver/i);
+  assert.match(r3.reason, /different wallet/i);
+
+  assert.throws(() => parseAssetAmount('1', 'ETH'), /Unsupported asset/);
 });
 
-test('offline verify rejects expired or below-buffer vouchers', async () => {
+test('offline verify rejects expired Relics, enforces TTL buffer, and catches duplicate nonce replay', async () => {
   const now = 1_800_000_000;
-  const payload = await signVoucherOffline({
-    privateKey: SENDER_PK,
-    vaultAddress: VAULT,
-    chainId: CHAIN_ID,
-    receiver: receiver.address,
-    amountWei: parseEther('0.001'),
-    nonce: 3n,
+  const payload = await signRelicOffline({
+    mainAddress: alice.address,
+    vaultSecretKeyBase58: alice.vaultSecretKeyBase58,
+    receiver: BOB_KP.publicKey.toBase58(),
+    asset: 'SOL',
+    amountBaseUnits: parseAssetAmount('0.1', 'SOL'),
+    nonce: 4n,
     expiry: BigInt(now + 30),
   });
 
-  const tooShort = await verifyVoucherOffline(payload, { nowSeconds: now, minTtlSeconds: 60 });
+  const tooShort = await verifyRelicOffline(payload, { nowSeconds: now, minTtlSeconds: 60 });
   assert.equal(tooShort.valid, false);
-  assert.match(tooShort.reason, /buffer|ttl/i);
+  assert.match(tooShort.reason, /buffer/i);
 
-  const expired = await verifyVoucherOffline(payload, { nowSeconds: now + 31, minTtlSeconds: 0 });
+  const expired = await verifyRelicOffline(payload, { nowSeconds: now + 31, minTtlSeconds: 0 });
   assert.equal(expired.valid, false);
   assert.match(expired.reason, /expired/i);
-});
 
-test('offline verify catches duplicate nonce replay locally', async () => {
-  const now = 1_800_000_000;
-  const payload = await signVoucherOffline({
-    privateKey: SENDER_PK,
-    vaultAddress: VAULT,
-    chainId: CHAIN_ID,
-    receiver: receiver.address,
-    amountWei: parseEther('0.001'),
-    nonce: 99n,
+  const fresh = await signRelicOffline({
+    mainAddress: alice.address,
+    vaultSecretKeyBase58: alice.vaultSecretKeyBase58,
+    receiver: BOB_KP.publicKey.toBase58(),
+    asset: 'SOL',
+    amountBaseUnits: parseAssetAmount('0.1', 'SOL'),
+    nonce: 5n,
     expiry: BigInt(now + 600),
   });
 
   const seen = new Set();
-  const first = await verifyVoucherOffline(payload, {
-    nowSeconds: now,
-    seenNonces: seen,
-    recordSeen: true,
-  });
+  const first = await verifyRelicOffline(fresh, { nowSeconds: now, seenNonces: seen, recordSeen: true });
   assert.equal(first.valid, true);
-
-  const replay = await verifyVoucherOffline(payload, {
-    nowSeconds: now,
-    seenNonces: seen,
-    recordSeen: true,
-  });
+  const replay = await verifyRelicOffline(fresh, { nowSeconds: now, seenNonces: seen, recordSeen: true });
   assert.equal(replay.valid, false);
-  assert.match(replay.reason, /duplicate|seen/i);
+  assert.match(replay.reason, /duplicate/i);
+});
+
+test('mnemonic generation and Base58 secret key re-import derive identical Solana Main and Vault addresses', () => {
+  const phrase = generateNewSolanaMnemonic();
+  const w1 = deriveWalletsFromMnemonic(phrase);
+  const w2 = deriveWalletsFromMnemonic(phrase);
+  assert.equal(w1.address, w2.address);
+  assert.equal(w1.vaultAddress, w2.vaultAddress);
+
+  const singleImport = deriveWalletsFromSecretKey(w1.secretKeyBase58);
+  assert.equal(singleImport.address, w1.address);
+});
+
+test('direct durable transaction helper embeds valid feePayer and Vault signature', () => {
+  const txB64 = buildSignedDurableRelicTx({
+    vaultKeypair: alice.vaultKeypair,
+    receiverAddress: BOB_KP.publicKey.toBase58(),
+    asset: 'SOL',
+    amountBaseUnits: parseAssetAmount('0.05', 'SOL'),
+    nonceAccountAddress: NONCE_KP.publicKey.toBase58(),
+    durableNonceValue: FAKE_BLOCKHASH,
+  });
+  const tx = Transaction.from(Buffer.from(txB64, 'base64'));
+  assert.equal(tx.feePayer?.toBase58(), alice.vaultAddress);
+  assert.equal(tx.verifySignatures(false), true);
 });

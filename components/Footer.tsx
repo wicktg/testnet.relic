@@ -14,15 +14,15 @@ export function Footer() {
               <span className="text-[18px] font-semibold tracking-[-0.02em]">Relic</span>
             </Link>
             <p className="mt-3 max-w-[280px] text-[13.5px] leading-relaxed text-[#6b5e54]">
-              Offline-first peer-to-peer payments backed by locked balances on Robinhood Chain Testnet.
+              Offline-first peer-to-peer Solana and USDC payments backed by durable nonce vaults.
             </p>
             <a
-              href="https://explorer.testnet.chain.robinhood.com/address/0xf6bc71f9bd2f01f638d236f7e643707628dd28f8"
+              href="https://explorer.solana.com/?cluster=devnet"
               target="_blank"
               rel="noreferrer"
               className="mt-4 inline-flex items-center gap-1.5 rounded-full border border-[#e6ded4] bg-white px-3 py-1.5 font-mono-code text-[11px] font-medium text-[#7a543e] transition-colors hover:border-[#7a543e]"
             >
-              <span>RelicVault: 0xf6bc…28f8</span>
+              <span>Solana Devnet Explorer</span>
               <ArrowUpRight className="h-3.5 w-3.5" />
             </a>
           </div>
@@ -58,9 +58,9 @@ export function Footer() {
             </h3>
             <ul className="mt-4 space-y-2.5 text-[13.5px] text-[#52463e]">
               <li>Signed Offline Relics</li>
-              <li>2 Min Safety Wait</li>
-              <li>Duplicate Protection</li>
-              <li>Automatic Expiry</li>
+              <li>Durable Nonce Locks</li>
+              <li>SOL &amp; USDC Only</li>
+              <li>Replay Protection</li>
             </ul>
           </div>
 
@@ -70,26 +70,26 @@ export function Footer() {
               Network
             </h3>
             <ul className="mt-4 space-y-2.5 text-[13.5px] text-[#52463e]">
-              <li>Robinhood Chain Testnet</li>
+              <li>Solana Devnet</li>
               <li>
                 <a
-                  href="https://explorer.testnet.chain.robinhood.com"
+                  href="https://faucet.solana.com"
                   target="_blank"
                   rel="noreferrer"
                   className="inline-flex items-center gap-1 hover:text-[#7a543e]"
                 >
-                  <span>Block Explorer</span>
+                  <span>SOL Faucet</span>
                   <ArrowUpRight className="h-3.5 w-3.5" />
                 </a>
               </li>
               <li>
                 <a
-                  href="https://faucet.testnet.chain.robinhood.com"
+                  href="https://faucet.circle.com"
                   target="_blank"
                   rel="noreferrer"
                   className="inline-flex items-center gap-1 hover:text-[#7a543e]"
                 >
-                  <span>Testnet Faucet</span>
+                  <span>USDC Faucet</span>
                   <ArrowUpRight className="h-3.5 w-3.5" />
                 </a>
               </li>
@@ -98,8 +98,8 @@ export function Footer() {
         </div>
 
         <div className="mt-12 flex flex-col items-start justify-between gap-3 border-t border-[#e6ded4] pt-6 text-[12px] text-[#8d7d71] sm:flex-row sm:items-center">
-          <span>© 2026 Relic. Built for offline-first peer-to-peer payments.</span>
-          <span className="font-mono-code text-[#7a543e]">Robinhood Chain Testnet</span>
+          <span>© 2026 Relic. Built for offline-first Solana &amp; USDC payments.</span>
+          <span className="font-mono-code text-[#7a543e]">Solana Devnet</span>
         </div>
       </div>
     </footer>

@@ -16,9 +16,9 @@ const jetbrainsMono = JetBrains_Mono({
 });
 
 export const metadata: Metadata = {
-  title: 'Relic | Offline ETH Payments',
+  title: 'Relic | Offline Solana & USDC Payments',
   description:
-    'Send and receive ETH even without internet. Lock ETH once, sign offline payments, and settle when back online.',
+    'Send and receive Solana and USDC even without internet. Lock funds in a durable nonce vault, sign offline Relics, and settle on Solana.',
   manifest: '/manifest.webmanifest',
   icons: {
     icon: '/icon.svg',
