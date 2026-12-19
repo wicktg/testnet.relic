@@ -102,28 +102,37 @@ type WalletScreen = 'home' | 'balance' | 'send' | 'lock' | 'receive' | 'relics';
 const ROCK_BTN =
   'bg-gradient-to-b from-[#6e4b37] via-[#593a29] to-[#472d1f] text-[#faf8f5] border border-[#8a644d]/40 transition active:scale-[0.985]';
 
-function buildCurvePath(values: number[], width: number, height: number, padY = 12): string {
-  const safe = values.length >= 2 ? values : [0, ...values, values[0] ?? 0];
+function buildCurvePoints(
+  values: number[],
+  width: number,
+  height: number,
+  padY = 12
+): { path: string; points: Array<{ x: number; y: number; val: number }> } {
+  const safe = values.length >= 2 ? values : [values[0] ?? 0, values[0] ?? 0];
   const minVal = Math.min(...safe);
   const maxVal = Math.max(...safe);
   const span = maxVal - minVal;
   const usableH = Math.max(8, height - padY * 2);
 
-  const pts = safe.map((val, i) => {
+  const points = safe.map((val, i) => {
     const x = (i / Math.max(1, safe.length - 1)) * width;
     const norm = span > 1e-9 ? (val - minVal) / span : 0.5;
     const y = height - padY - norm * usableH;
-    return { x, y };
+    return { x, y, val };
   });
 
-  let d = `M${pts[0].x.toFixed(1)} ${pts[0].y.toFixed(1)}`;
-  for (let i = 1; i < pts.length; i++) {
-    const prev = pts[i - 1];
-    const curr = pts[i];
+  let d = `M${points[0].x.toFixed(1)} ${points[0].y.toFixed(1)}`;
+  for (let i = 1; i < points.length; i++) {
+    const prev = points[i - 1];
+    const curr = points[i];
     const cx = ((prev.x + curr.x) / 2).toFixed(1);
     d += ` C${cx} ${prev.y.toFixed(1)}, ${cx} ${curr.y.toFixed(1)}, ${curr.x.toFixed(1)} ${curr.y.toFixed(1)}`;
   }
-  return d;
+  return { path: d, points };
+}
+
+function buildCurvePath(values: number[], width: number, height: number, padY = 12): string {
+  return buildCurvePoints(values, width, height, padY).path;
 }
 
 function getLast7DaysLabels() {
@@ -242,6 +251,10 @@ export function MobileWalletExperience() {
   const [sentList, setSentList] = useState<SentEntry[]>([]);
   const [inbox, setInbox] = useState<InboxEntry[]>([]);
   const [balanceHistory, setBalanceHistory] = useState<BalanceHistoryPoint[]>([]);
+  const [hoveredGraph, setHoveredGraph] = useState<{
+    line: 'total' | 'vault';
+    idx: number;
+  } | null>(null);
 
   const [mainSolLamports, setMainSolLamports] = useState<bigint>(0n);
   const [vaultSolLamports, setVaultSolLamports] = useState<bigint>(0n);
@@ -347,8 +360,9 @@ export function MobileWalletExperience() {
 
     void flushRelicOutbox();
     syncIncomingRelicsFromServer(wallet.address).then(
-      ({ inbox: updatedInbox, newlyArrived }) => {
+      ({ inbox: updatedInbox, sent: updatedSent, newlyArrived }) => {
         setInbox(updatedInbox);
+        setSentList(updatedSent);
         for (const item of newlyArrived) {
           const amtText = formatAssetDisplay(BigInt(item.payload.relic.amount), 'SOL');
           setNotifications(
@@ -419,8 +433,19 @@ export function MobileWalletExperience() {
     refreshLiveState();
     const timer = setInterval(() => {
       refreshLiveState();
-    }, 6000);
-    return () => clearInterval(timer);
+    }, 2500);
+    const onFocusOrVisible = () => {
+      if (document.visibilityState === 'visible') {
+        refreshLiveState();
+      }
+    };
+    window.addEventListener('focus', onFocusOrVisible);
+    document.addEventListener('visibilitychange', onFocusOrVisible);
+    return () => {
+      clearInterval(timer);
+      window.removeEventListener('focus', onFocusOrVisible);
+      document.removeEventListener('visibilitychange', onFocusOrVisible);
+    };
   }, [unlocked, screen, isOnline, refreshLiveState]);
 
   useEffect(() => {
@@ -948,8 +973,10 @@ export function MobileWalletExperience() {
   const vaultSeries = effectiveSeries.map((p) => p.vaultSol);
   const homeTotalPath = buildCurvePath(totalSeries, 140, 42, 7);
   const homeVaultPath = buildCurvePath(vaultSeries, 140, 42, 9);
-  const analyticsTotalPath = buildCurvePath(totalSeries, 320, 112, 18);
-  const analyticsVaultPath = buildCurvePath(vaultSeries, 320, 112, 22);
+  const totalCurve = buildCurvePoints(totalSeries, 320, 112, 18);
+  const vaultCurve = buildCurvePoints(vaultSeries, 320, 112, 22);
+  const analyticsTotalPath = totalCurve.path;
+  const analyticsVaultPath = vaultCurve.path;
   const maxSeriesPeak = Math.max(0.0001, ...totalSeries, ...vaultSeries);
   const liveBars = Array.from({ length: 24 }, (_, idx) => {
     const mappedIdx = Math.min(
@@ -961,18 +988,13 @@ export function MobileWalletExperience() {
     return Math.min(94, Math.max(16, pct));
   });
   const liveWeekDays = getLast7DaysLabels();
-  const activePointNorm =
-    totalSeries.length > 0 && maxSeriesPeak > 0
-      ? Math.max(
-          0,
-          Math.min(
-            1,
-            (totalSeries[totalSeries.length - 1] - Math.min(...totalSeries)) /
-              Math.max(1e-9, Math.max(...totalSeries) - Math.min(...totalSeries))
-          )
-        )
-      : 0.5;
-  const activeMarkerY = Math.round(112 - 18 - activePointNorm * (112 - 36));
+  const activeHoverPoints = hoveredGraph?.line === 'vault' ? vaultCurve.points : totalCurve.points;
+  const hoveredPoint =
+    hoveredGraph !== null &&
+    hoveredGraph.idx >= 0 &&
+    hoveredGraph.idx < activeHoverPoints.length
+      ? activeHoverPoints[hoveredGraph.idx]
+      : null;
 
   const combinedHistory = [
     ...inbox.map((entry, idx) => {
@@ -1213,13 +1235,7 @@ export function MobileWalletExperience() {
                       className="mt-4 flex cursor-pointer items-center justify-between gap-3 rounded-[26px] border border-white/85 bg-white/75 px-5 py-5 backdrop-blur-xl transition active:scale-[0.99]"
                     >
                       <div className="min-w-0">
-                        <div className="flex items-center gap-2">
-                          <span className="text-[12px] font-semibold text-[#7c6a5e]">Balance</span>
-                          <span className="inline-flex items-center gap-1 rounded-full bg-[#f3ede6] px-2 py-0.5 text-[10px] font-bold text-[#593a29]">
-                            <SolSymbol className="h-2.5 w-2.5" />
-                            <span>SOL</span>
-                          </span>
-                        </div>
+                        <div className="text-[12px] font-semibold text-[#7c6a5e]">Balance</div>
 
                         <div
                           id="home-total-balance"
@@ -1434,7 +1450,34 @@ export function MobileWalletExperience() {
                       </div>
                     </div>
 
-                    <div className="relative mt-5">
+                    <div
+                      id="balance-graph-area"
+                      className="relative mt-5 select-none"
+                      onMouseLeave={() => setHoveredGraph(null)}
+                      onTouchStart={(e) => {
+                        const touch = e.touches[0];
+                        if (!touch) return;
+                        const rect = e.currentTarget.getBoundingClientRect();
+                        const ratio = Math.max(0, Math.min(1, (touch.clientX - rect.left) / rect.width));
+                        const relY = ((touch.clientY - rect.top) / 112) * 112;
+                        const idx = Math.round(ratio * Math.max(0, totalCurve.points.length - 1));
+                        const dTot = Math.abs((totalCurve.points[idx]?.y ?? 56) - relY);
+                        const dVal = Math.abs((vaultCurve.points[idx]?.y ?? 56) - relY);
+                        setHoveredGraph({ line: dVal < dTot ? 'vault' : 'total', idx });
+                      }}
+                      onTouchMove={(e) => {
+                        const touch = e.touches[0];
+                        if (!touch) return;
+                        const rect = e.currentTarget.getBoundingClientRect();
+                        const ratio = Math.max(0, Math.min(1, (touch.clientX - rect.left) / rect.width));
+                        const relY = ((touch.clientY - rect.top) / 112) * 112;
+                        const idx = Math.round(ratio * Math.max(0, totalCurve.points.length - 1));
+                        const dTot = Math.abs((totalCurve.points[idx]?.y ?? 56) - relY);
+                        const dVal = Math.abs((vaultCurve.points[idx]?.y ?? 56) - relY);
+                        setHoveredGraph({ line: dVal < dTot ? 'vault' : 'total', idx });
+                      }}
+                      onTouchEnd={() => setHoveredGraph(null)}
+                    >
                       <div className="flex h-28 items-end justify-between gap-1 px-1 opacity-45">
                         {liveBars.map((h, i) => (
                           <div
@@ -1446,7 +1489,7 @@ export function MobileWalletExperience() {
                       </div>
 
                       <svg
-                        className="pointer-events-none absolute inset-0 h-28 w-full"
+                        className="absolute inset-0 h-28 w-full"
                         viewBox="0 0 320 112"
                         fill="none"
                         preserveAspectRatio="none"
@@ -1462,14 +1505,72 @@ export function MobileWalletExperience() {
                           stroke="#B88759"
                           strokeWidth="1.5"
                         />
-                        <line x1="296" y1="18" x2="296" y2="110" stroke="#593A29" strokeWidth="1.5" />
-                        <circle cx="296" cy={activeMarkerY} r="4.5" fill="#ffffff" stroke="#593A29" strokeWidth="2.5" />
+                        <path
+                          id="graph-hit-vault"
+                          d={analyticsVaultPath}
+                          stroke="transparent"
+                          strokeWidth="18"
+                          className="cursor-crosshair"
+                          onMouseMove={(e) => {
+                            const rect = e.currentTarget.ownerSVGElement?.getBoundingClientRect();
+                            if (!rect) return;
+                            const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+                            const idx = Math.round(ratio * Math.max(0, vaultCurve.points.length - 1));
+                            setHoveredGraph({ line: 'vault', idx });
+                          }}
+                          onMouseLeave={() => setHoveredGraph(null)}
+                        />
+                        <path
+                          id="graph-hit-total"
+                          d={analyticsTotalPath}
+                          stroke="transparent"
+                          strokeWidth="18"
+                          className="cursor-crosshair"
+                          onMouseMove={(e) => {
+                            const rect = e.currentTarget.ownerSVGElement?.getBoundingClientRect();
+                            if (!rect) return;
+                            const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+                            const idx = Math.round(ratio * Math.max(0, totalCurve.points.length - 1));
+                            setHoveredGraph({ line: 'total', idx });
+                          }}
+                          onMouseLeave={() => setHoveredGraph(null)}
+                        />
+                        {hoveredPoint && (
+                          <>
+                            <line
+                              x1={hoveredPoint.x}
+                              y1="14"
+                              x2={hoveredPoint.x}
+                              y2="110"
+                              stroke={hoveredGraph?.line === 'vault' ? '#B88759' : '#593A29'}
+                              strokeWidth="1.4"
+                            />
+                            <circle
+                              cx={hoveredPoint.x}
+                              cy={hoveredPoint.y}
+                              r="4.5"
+                              fill="#ffffff"
+                              stroke={hoveredGraph?.line === 'vault' ? '#B88759' : '#593A29'}
+                              strokeWidth="2.5"
+                            />
+                          </>
+                        )}
                       </svg>
 
-                      <span className="absolute right-3 top-1 inline-flex items-center gap-1 rounded-lg bg-[#593a29] px-2.5 py-0.5 font-mono-code text-[10px] font-semibold text-white">
-                        <SolSymbol className="h-2.5 w-2.5" />
-                        {totalSolText}
-                      </span>
+                      {hoveredPoint && (
+                        <span
+                          id="balance-hover-pill"
+                          className={`pointer-events-none absolute top-0 -translate-x-1/2 inline-flex items-center gap-1 rounded-lg px-2.5 py-0.5 font-mono-code text-[10px] font-semibold text-white ${
+                            hoveredGraph?.line === 'vault' ? 'bg-[#9C7157]' : 'bg-[#593a29]'
+                          }`}
+                          style={{
+                            left: `${Math.min(88, Math.max(12, (hoveredPoint.x / 320) * 100))}%`,
+                          }}
+                        >
+                          <SolSymbol className="h-2.5 w-2.5" />
+                          <span>{hoveredPoint.val.toFixed(3)}</span>
+                        </span>
+                      )}
 
                       <div className="mt-2 grid grid-cols-7 text-center text-[10px] text-[#7c6a5e]">
                         {liveWeekDays.map((d) => (
@@ -1578,30 +1679,23 @@ export function MobileWalletExperience() {
                       </header>
 
                       {/* Frosted Amount Card */}
-                      <div className="mt-4 rounded-[24px] border border-white/85 bg-white/70 px-5 py-4 backdrop-blur-xl">
-                        <div className="mb-2.5 flex items-center justify-between">
-                          <span className="inline-flex items-center gap-1.5 rounded-full bg-[#f3ede6] px-3 py-1 text-[11px] font-bold text-[#593a29]">
-                            <SolSymbol className="h-3 w-3" />
-                            <span>SOL</span>
-                          </span>
-                          <button
-                            type="button"
-                            onClick={handleMaxPress}
-                            className="rounded-xl bg-white px-3 py-1 text-[11.5px] font-semibold text-[#4a3022]"
-                          >
-                            Max
-                          </button>
-                        </div>
-
-                        <div className="flex items-center gap-2">
-                          <SolSymbol className="h-6 w-6 text-[#593a29]" />
+                      <div className="mt-4 flex items-center justify-between gap-3 rounded-[24px] border border-white/85 bg-white/70 px-5 py-4 backdrop-blur-xl">
+                        <div className="flex min-w-0 items-center gap-2">
+                          <SolSymbol className="h-6 w-6 shrink-0 text-[#593a29]" />
                           <span
                             id="keypad-amount-display"
-                            className="text-[2.1rem] font-bold leading-none tracking-[-0.04em] tabular-nums text-[#14100e]"
+                            className="truncate text-[2.1rem] font-bold leading-none tracking-[-0.04em] tabular-nums text-[#14100e]"
                           >
                             {amountInput}
                           </span>
                         </div>
+                        <button
+                          type="button"
+                          onClick={handleMaxPress}
+                          className="shrink-0 rounded-xl bg-white px-3 py-1.5 text-[11.5px] font-semibold text-[#4a3022]"
+                        >
+                          Max
+                        </button>
                       </div>
 
                       {/* Transfer Capsule: Single Field + Smart Detection */}

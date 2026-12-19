@@ -62,6 +62,17 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({
       incoming: incoming.relics,
       outgoingIds: outgoing.relics.map((r) => r.id),
+      outgoing: outgoing.relics.map((r) => ({
+        id: r.id,
+        relicName: r.relicName,
+        relicNumber: r.relicNumber,
+        asset: r.asset,
+        receiverUsername: r.receiverUsername,
+        payload: r.payload,
+        status: r.status,
+        claimTx: r.claimTx,
+        createdAt: r.createdAt,
+      })),
       lastRelicNumber: Math.max(incoming.lastRelicNumber, outgoing.lastRelicNumber),
       storageMode: getStorageBackendMode(),
     });

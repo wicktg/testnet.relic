@@ -284,6 +284,18 @@ export function getSentRelics(): SentEntry[] {
   return readJson<SentEntry[]>(KEYS.sent, []);
 }
 
+export function saveSentRelics(list: SentEntry[]): void {
+  const trimmed = list.slice(0, 30);
+  writeJson(KEYS.sent, trimmed);
+  void dbReplaceStore(
+    'sent_relics',
+    trimmed.map((item, idx) => ({
+      ...item,
+      id: item.id || `${item.payload.fingerprint}-${item.createdAt}-${idx}`,
+    }))
+  );
+}
+
 export function allocateNextRelicNumber(): number {
   const raw = Number(localStorage.getItem(KEYS.relicCounter) || '0');
   const next = raw > 0 ? raw + 1 : 1000 + Math.floor(Math.random() * 8000);
@@ -310,15 +322,7 @@ export function saveSentRelic(
     status: 'pending',
   };
   list.unshift(entry);
-  const trimmed = list.slice(0, 30);
-  writeJson(KEYS.sent, trimmed);
-  void dbReplaceStore(
-    'sent_relics',
-    trimmed.map((item, idx) => ({
-      ...item,
-      id: item.id || `${item.payload.fingerprint}-${item.createdAt}-${idx}`,
-    }))
-  );
+  saveSentRelics(list);
   return entry;
 }
 
@@ -483,15 +487,18 @@ export async function flushRelicOutbox(): Promise<void> {
 
 export async function syncIncomingRelicsFromServer(myAddress: string): Promise<{
   inbox: InboxEntry[];
+  sent: SentEntry[];
   newlyArrived: InboxEntry[];
+  newlyClaimedSent: SentEntry[];
   storageMode?: 'redis' | 'local-file' | 'ephemeral';
 }> {
   const local = getInbox();
+  const localSent = getSentRelics();
   try {
     const res = await fetch(`/api/network?type=sync&address=${encodeURIComponent(myAddress)}`, {
       cache: 'no-store',
     });
-    if (!res.ok) return { inbox: local, newlyArrived: [] };
+    if (!res.ok) return { inbox: local, sent: localSent, newlyArrived: [], newlyClaimedSent: [] };
     const data = (await res.json()) as {
       incoming?: Array<{
         id: string;
@@ -504,37 +511,108 @@ export async function syncIncomingRelicsFromServer(myAddress: string): Promise<{
         createdAt: number;
       }>;
       outgoingIds?: string[];
+      outgoing?: Array<{
+        id: string;
+        relicName: string;
+        relicNumber?: number;
+        asset?: RelicAsset;
+        receiverUsername?: string;
+        payload: SolanaRelicPayload;
+        status: 'pending' | 'claimed';
+        claimTx?: string;
+        createdAt: number;
+      }>;
       lastRelicNumber?: number;
       storageMode?: 'redis' | 'local-file' | 'ephemeral';
     };
 
+    const remoteOutgoing = data.outgoing || [];
+    const remoteOutgoingMap = new Map<string, (typeof remoteOutgoing)[number]>();
+    for (const ro of remoteOutgoing) {
+      if (ro.id) remoteOutgoingMap.set(ro.id, ro);
+      if (ro.payload?.fingerprint) remoteOutgoingMap.set(ro.payload.fingerprint, ro);
+      if (ro.payload?.relic?.vault && ro.payload?.relic?.nonce) {
+        remoteOutgoingMap.set(`${ro.payload.relic.vault}:${ro.payload.relic.nonce}`, ro);
+      }
+    }
+
     const remoteOutgoingSet = new Set(data.outgoingIds || []);
     const nowSec = Math.floor(Date.now() / 1000);
-    const localSent = getSentRelics();
+    const updatedSentMap = new Map<string, SentEntry>();
+    const newlyClaimedSent: SentEntry[] = [];
+    let sentChanged = false;
+
     for (const s of localSent) {
       const id = s.id || `${s.payload.relic.vault}:${s.payload.relic.nonce}`;
-      const exp = Number(s.payload.relic.expiry || '0');
-      if (s.status !== 'claimed' && exp > nowSec && !remoteOutgoingSet.has(id)) {
-        void fetch('/api/network', {
-          method: 'POST',
-          cache: 'no-store',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            action: 'send-relic',
-            id,
-            relicName: s.relicName,
-            relicNumber: s.relicNumber,
-            asset: s.asset,
-            sender: s.payload.relic.sender,
-            receiver: s.payload.relic.receiver,
-            receiverUsername: s.receiverUsername,
-            amountBaseUnits: s.payload.relic.amount,
-            payload: s.payload,
-            status: 'pending',
-            createdAt: s.createdAt,
-          }),
-        }).catch(() => {});
+      const fp = s.payload?.fingerprint || '';
+      const remoteMatch = remoteOutgoingMap.get(id) || (fp ? remoteOutgoingMap.get(fp) : undefined);
+
+      if (remoteMatch && remoteMatch.status === 'claimed' && s.status !== 'claimed') {
+        const claimedEntry: SentEntry = {
+          ...s,
+          status: 'claimed',
+          claimTx: remoteMatch.claimTx || s.claimTx,
+        };
+        updatedSentMap.set(id, claimedEntry);
+        newlyClaimedSent.push(claimedEntry);
+        sentChanged = true;
+      } else {
+        updatedSentMap.set(id, s);
+        const exp = Number(s.payload.relic.expiry || '0');
+        if (s.status !== 'claimed' && exp > nowSec && !remoteOutgoingSet.has(id) && !remoteMatch) {
+          void fetch('/api/network', {
+            method: 'POST',
+            cache: 'no-store',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              action: 'send-relic',
+              id,
+              relicName: s.relicName,
+              relicNumber: s.relicNumber,
+              asset: s.asset,
+              sender: s.payload.relic.sender,
+              receiver: s.payload.relic.receiver,
+              receiverUsername: s.receiverUsername,
+              amountBaseUnits: s.payload.relic.amount,
+              payload: s.payload,
+              status: 'pending',
+              createdAt: s.createdAt,
+            }),
+          }).catch(() => {});
+        }
       }
+    }
+
+    for (const ro of remoteOutgoing) {
+      if (!ro.payload?.relic) continue;
+      const key =
+        ro.payload.relic.vault && ro.payload.relic.nonce
+          ? `${ro.payload.relic.vault}:${ro.payload.relic.nonce}`
+          : ro.id;
+      const fp = ro.payload.fingerprint;
+      const existsLocally =
+        updatedSentMap.has(key) ||
+        updatedSentMap.has(ro.id) ||
+        (fp && [...updatedSentMap.values()].some((v) => v.payload?.fingerprint === fp));
+      if (!existsLocally) {
+        updatedSentMap.set(ro.id || key, {
+          id: ro.id || key,
+          relicName: ro.relicName,
+          relicNumber: ro.relicNumber || 1000,
+          asset: ro.asset || ro.payload.asset || 'SOL',
+          receiverUsername: ro.receiverUsername,
+          payload: ro.payload,
+          createdAt: ro.createdAt || Date.now(),
+          status: ro.status || 'pending',
+          claimTx: ro.claimTx,
+        });
+        sentChanged = true;
+      }
+    }
+
+    const mergedSent = [...updatedSentMap.values()].sort((a, b) => b.createdAt - a.createdAt);
+    if (sentChanged) {
+      saveSentRelics(mergedSent);
     }
 
     if (data.lastRelicNumber && data.lastRelicNumber > 0) {
@@ -580,9 +658,15 @@ export async function syncIncomingRelicsFromServer(myAddress: string): Promise<{
 
     const merged = [...byId.values()].sort((a, b) => b.acceptedAt - a.acceptedAt);
     saveInbox(merged);
-    return { inbox: merged, newlyArrived, storageMode: data.storageMode };
+    return {
+      inbox: merged,
+      sent: mergedSent,
+      newlyArrived,
+      newlyClaimedSent,
+      storageMode: data.storageMode,
+    };
   } catch {
-    return { inbox: local, newlyArrived: [] };
+    return { inbox: local, sent: localSent, newlyArrived: [], newlyClaimedSent: [] };
   }
 }
 
