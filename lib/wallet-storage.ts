@@ -90,7 +90,14 @@ const KEYS = {
   pwSalt: 'relic:pw_salt:v1',
   notifications: 'relic:notifications:v1',
   cachedBalances: 'relic:cached_balances:v1',
+  balanceHistory: 'relic:balance_history:v1',
 };
+
+export interface BalanceHistoryPoint {
+  time: number;
+  totalEth: number;
+  vaultEth: number;
+}
 
 function readJson<T>(key: string, fallback: T): T {
   try {
@@ -593,6 +600,31 @@ export interface CachedBalanceSnapshot {
   updatedAt: number;
 }
 
+export function getBalanceHistory(): BalanceHistoryPoint[] {
+  return readJson<BalanceHistoryPoint[]>(KEYS.balanceHistory, []);
+}
+
+export function recordBalancePoint(totalEth: number, vaultEth: number): BalanceHistoryPoint[] {
+  const list = getBalanceHistory();
+  const safeTotal = Number.isFinite(totalEth) ? Math.max(0, totalEth) : 0;
+  const safeVault = Number.isFinite(vaultEth) ? Math.max(0, vaultEth) : 0;
+  const now = Date.now();
+  const last = list[list.length - 1];
+
+  const changed =
+    !last ||
+    Math.abs(last.totalEth - safeTotal) > 1e-7 ||
+    Math.abs(last.vaultEth - safeVault) > 1e-7 ||
+    now - last.time >= 120_000;
+
+  if (!changed) return list;
+
+  const next = [...list, { time: now, totalEth: safeTotal, vaultEth: safeVault }].slice(-36);
+  writeJson(KEYS.balanceHistory, next);
+  void dbSetKv(KEYS.balanceHistory, JSON.stringify(next));
+  return next;
+}
+
 export function saveCachedBalances(eoaWei: bigint, vaultWei: bigint, pendingText: string): void {
   const raw = JSON.stringify({
     eoaWei: eoaWei.toString(),
@@ -602,6 +634,9 @@ export function saveCachedBalances(eoaWei: bigint, vaultWei: bigint, pendingText
   });
   localStorage.setItem(KEYS.cachedBalances, raw);
   void dbSetKv(KEYS.cachedBalances, raw);
+  const eoaNum = Number(eoaWei) / 1e18;
+  const vaultNum = Number(vaultWei) / 1e18;
+  recordBalancePoint(eoaNum + vaultNum, vaultNum);
 }
 
 export function getCachedBalances(): CachedBalanceSnapshot | null {
@@ -765,6 +800,7 @@ export async function hydrateLocalDatabase(): Promise<{
       KEYS.pwSalt,
       KEYS.pwHash,
       KEYS.cachedBalances,
+      KEYS.balanceHistory,
     ];
     for (const k of mirrorKeys) {
       const val = localStorage.getItem(k);

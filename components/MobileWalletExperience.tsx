@@ -33,6 +33,7 @@ import {
   signVoucherOffline,
 } from '@shared/voucher.mjs';
 import {
+  type BalanceHistoryPoint,
   type InboxEntry,
   type SentEntry,
   type VoucherPayload,
@@ -41,6 +42,7 @@ import {
   addNotification,
   clearNotifications,
   flushRelicOutbox,
+  getBalanceHistory,
   getCachedBalances,
   getInbox,
   getNotifications,
@@ -55,6 +57,7 @@ import {
   markAllNotificationsRead,
   markServerRelicClaimed,
   normalizeUsername,
+  recordBalancePoint,
   resetAllWalletData,
   saveAndRegisterUsername,
   saveCachedBalances,
@@ -94,10 +97,48 @@ import { TopErrorToast } from './TopErrorToast';
 import { WalletOnboardingWizard } from './WalletOnboardingWizard';
 
 type WalletScreen = 'home' | 'balance' | 'send' | 'lock' | 'receive' | 'relics';
-type SendMode = 'offline' | 'onchain';
 
 const ROCK_BTN =
   'bg-gradient-to-b from-[#6e4b37] via-[#593a29] to-[#472d1f] text-[#faf8f5] border border-[#8a644d]/40 shadow-[inset_0_1px_0_rgba(255,244,232,0.22),0_10px_22px_rgba(71,45,31,0.24)] transition active:scale-[0.985]';
+
+function buildCurvePath(values: number[], width: number, height: number, padY = 12): string {
+  const safe = values.length >= 2 ? values : [0, ...values, values[0] ?? 0];
+  const minVal = Math.min(...safe);
+  const maxVal = Math.max(...safe);
+  const span = maxVal - minVal;
+  const usableH = Math.max(8, height - padY * 2);
+
+  const pts = safe.map((val, i) => {
+    const x = (i / Math.max(1, safe.length - 1)) * width;
+    const norm = span > 1e-9 ? (val - minVal) / span : 0.5;
+    const y = height - padY - norm * usableH;
+    return { x, y };
+  });
+
+  let d = `M${pts[0].x.toFixed(1)} ${pts[0].y.toFixed(1)}`;
+  for (let i = 1; i < pts.length; i++) {
+    const prev = pts[i - 1];
+    const curr = pts[i];
+    const cx = ((prev.x + curr.x) / 2).toFixed(1);
+    d += ` C${cx} ${prev.y.toFixed(1)}, ${cx} ${curr.y.toFixed(1)}, ${curr.x.toFixed(1)} ${curr.y.toFixed(1)}`;
+  }
+  return d;
+}
+
+function getLast7DaysLabels() {
+  const days = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+  const out: Array<{ num: string; label: string; active: boolean }> = [];
+  const now = Date.now();
+  for (let offset = 6; offset >= 0; offset--) {
+    const dt = new Date(now - offset * 86_400_000);
+    out.push({
+      num: String(dt.getDate()),
+      label: days[dt.getDay()],
+      active: offset === 0,
+    });
+  }
+  return out;
+}
 
 function shortAddr(addr: string) {
   return `${addr.slice(0, 6)}...${addr.slice(-4)}`;
@@ -109,20 +150,6 @@ function formatShortTime(ts: number) {
     day: 'numeric',
   });
 }
-
-const CHART_BARS = [
-  38, 44, 34, 52, 60, 48, 42, 56, 46, 36, 54, 42, 50, 62, 55, 68, 44, 38, 52, 66, 74, 58, 62, 70,
-];
-
-const WEEK_DAYS = [
-  { num: '12', label: 'Mon' },
-  { num: '13', label: 'Tue' },
-  { num: '14', label: 'Wed' },
-  { num: '15', label: 'Thu' },
-  { num: '16', label: 'Fri' },
-  { num: '17', label: 'Sat', active: true },
-  { num: '18', label: 'Sun' },
-];
 
 export function MobileWalletExperience() {
   const [mounted, setMounted] = useState(false);
@@ -182,7 +209,6 @@ export function MobileWalletExperience() {
   const [notifications, setNotifications] = useState<WalletNotification[]>([]);
 
   // Send Screen
-  const [sendMode, setSendMode] = useState<SendMode>('offline');
   const [amountInput, setAmountInput] = useState('0.000');
   const [amountPristine, setAmountPristine] = useState(true);
   const [recipientInput, setRecipientInput] = useState('');
@@ -205,6 +231,7 @@ export function MobileWalletExperience() {
   // Data & Balances
   const [sentList, setSentList] = useState<SentEntry[]>([]);
   const [inbox, setInbox] = useState<InboxEntry[]>([]);
+  const [balanceHistory, setBalanceHistory] = useState<BalanceHistoryPoint[]>([]);
 
   const [eoaWei, setEoaWei] = useState<bigint>(0n);
   const [vaultWei, setVaultWei] = useState<bigint>(0n);
@@ -248,6 +275,7 @@ export function MobileWalletExperience() {
           setSentList(getSentVouchers());
           setInbox(getInbox());
           setNotifications(getNotifications());
+          setBalanceHistory(getBalanceHistory());
           const cachedBal = getCachedBalances();
           if (cachedBal) {
             setEoaWei(cachedBal.eoaWei);
@@ -400,6 +428,7 @@ export function MobileWalletExperience() {
       }
       setPendingWithdrawText(nextPendingText);
       saveCachedBalances(eoa, locked, nextPendingText);
+      setBalanceHistory(getBalanceHistory());
     } catch {
       // Offline resilient: retain last cached state
     }
@@ -562,7 +591,7 @@ export function MobileWalletExperience() {
 
   const handleMaxPress = () => {
     setAmountPristine(false);
-    const srcWei = sendMode === 'offline' ? vaultWei : eoaWei;
+    const srcWei = !isOnline ? vaultWei : eoaWei;
     if (srcWei > 0n) {
       const exact = formatEther(srcWei);
       const parts = exact.split('.');
@@ -611,8 +640,9 @@ export function MobileWalletExperience() {
     }
 
     const numEth = Number(formatEther(parsedVal));
+    const autoOfflineRelic = !isOnline;
 
-    if (sendMode === 'offline') {
+    if (autoOfflineRelic) {
       setSendBusy(true);
       try {
         const expiry = BigInt(Math.floor(Date.now() / 1000) + 600);
@@ -632,6 +662,11 @@ export function MobileWalletExperience() {
         setSentList(getSentVouchers());
         void syncRelicSendAndOutbox(saved);
 
+        const curEoaNum = Number(formatEther(eoaWei));
+        const curVaultNum = Number(formatEther(vaultWei));
+        const adjVaultNum = Math.max(0, curVaultNum - numEth);
+        setBalanceHistory(recordBalancePoint(curEoaNum + adjVaultNum, adjVaultNum));
+
         setNotifications(
           addNotification({
             kind: 'sent',
@@ -648,7 +683,7 @@ export function MobileWalletExperience() {
           amountText: amountInput,
           amountEth: numEth,
           recipientLabel: targetLabel,
-          subtitle: isOnline ? 'Delivered cleanly.' : 'Saved offline and will sync online.',
+          subtitle: 'Saved offline and will sync online.',
         });
       } catch (err) {
         showError(err);
@@ -930,6 +965,46 @@ export function MobileWalletExperience() {
   );
   const pendingEthText = formatEthBalance(pendingInboxWei);
 
+  // Live Balance Graph data (updated both online & offline via IndexedDB snapshots + pending activity)
+  const liveTotalNum = Number(formatEther(eoaWei + vaultWei));
+  const liveVaultNum = Number(formatEther(vaultWei));
+  const effectiveSeries =
+    balanceHistory.length >= 2
+      ? balanceHistory
+      : [
+          { time: Date.now() - 3600_000, totalEth: liveTotalNum, vaultEth: liveVaultNum },
+          { time: Date.now(), totalEth: liveTotalNum, vaultEth: liveVaultNum },
+        ];
+  const totalSeries = effectiveSeries.map((p) => p.totalEth);
+  const vaultSeries = effectiveSeries.map((p) => p.vaultEth);
+  const homeTotalPath = buildCurvePath(totalSeries, 140, 42, 7);
+  const homeVaultPath = buildCurvePath(vaultSeries, 140, 42, 9);
+  const analyticsTotalPath = buildCurvePath(totalSeries, 320, 112, 18);
+  const analyticsVaultPath = buildCurvePath(vaultSeries, 320, 112, 22);
+  const maxSeriesPeak = Math.max(0.0001, ...totalSeries, ...vaultSeries);
+  const liveBars = Array.from({ length: 24 }, (_, idx) => {
+    const mappedIdx = Math.min(
+      totalSeries.length - 1,
+      Math.floor((idx / 23) * Math.max(0, totalSeries.length - 1))
+    );
+    const val = totalSeries[mappedIdx] ?? 0;
+    const pct = maxSeriesPeak > 0 && val > 0 ? Math.round((val / maxSeriesPeak) * 78) + 16 : 18;
+    return Math.min(94, Math.max(16, pct));
+  });
+  const liveWeekDays = getLast7DaysLabels();
+  const activePointNorm =
+    totalSeries.length > 0 && maxSeriesPeak > 0
+      ? Math.max(
+          0,
+          Math.min(
+            1,
+            (totalSeries[totalSeries.length - 1] - Math.min(...totalSeries)) /
+              Math.max(1e-9, Math.max(...totalSeries) - Math.min(...totalSeries))
+          )
+        )
+      : 0.5;
+  const activeMarkerY = Math.round(112 - 18 - activePointNorm * (112 - 36));
+
   const combinedHistory = [
     ...inbox.map((entry, idx) => ({
       kind: 'received' as const,
@@ -1162,12 +1237,7 @@ export function MobileWalletExperience() {
                       className="mt-4 flex cursor-pointer items-center justify-between gap-3 rounded-[26px] border border-white/85 bg-white/75 px-5 py-5 shadow-[0_12px_32px_rgba(28,23,20,0.06)] backdrop-blur-xl transition active:scale-[0.99]"
                     >
                       <div className="min-w-0">
-                        <div className="flex items-center gap-2">
-                          <span className="text-[12px] font-semibold text-[#7c6a5e]">Balance</span>
-                          <span className="rounded-full bg-[#eed8b8] px-2.5 py-0.5 text-[10px] font-semibold text-[#5c3d2c]">
-                            {isOnline ? 'Offline Ready' : 'Offline Mode'}
-                          </span>
-                        </div>
+                        <div className="text-[12px] font-semibold text-[#7c6a5e]">Balance</div>
 
                         <div
                           id="home-total-balance"
@@ -1206,13 +1276,13 @@ export function MobileWalletExperience() {
                       <div className="flex shrink-0 flex-col items-end gap-2">
                         <svg className="h-12 w-28" viewBox="0 0 140 42" fill="none">
                           <path
-                            d="M2 30 C22 28, 36 16, 56 22 C76 28, 92 8, 114 14 C126 17, 134 10, 138 8"
+                            d={homeTotalPath}
                             stroke="#593A29"
                             strokeWidth="1.9"
                             strokeLinecap="round"
                           />
                           <path
-                            d="M2 24 C24 34, 48 28, 72 20 C94 13, 116 26, 138 18"
+                            d={homeVaultPath}
                             stroke="#C49A6C"
                             strokeWidth="1.4"
                             strokeLinecap="round"
@@ -1231,7 +1301,6 @@ export function MobileWalletExperience() {
                         id="btn-home-send"
                         type="button"
                         onClick={() => {
-                          setSendMode('offline');
                           setAmountInput('0.000');
                           setAmountPristine(true);
                           setScreen('send');
@@ -1315,7 +1384,7 @@ export function MobileWalletExperience() {
                             className="flex cursor-pointer items-center justify-between rounded-[20px] border border-white/85 bg-white/75 px-3.5 py-2.5 shadow-xs backdrop-blur-md"
                           >
                             <div className="flex items-center gap-3">
-                              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[12px] border border-white bg-gradient-to-br from-[#f8f5f1] to-[#ebe4dc] shadow-xs">
+                              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[12px] border border-[#e6ded4] bg-[#f8f5f1]">
                                 {item.kind === 'received' ? (
                                   <ActivityReceivedStoneIcon className="h-5 w-5" />
                                 ) : (
@@ -1388,10 +1457,10 @@ export function MobileWalletExperience() {
 
                     <div className="relative mt-5">
                       <div className="flex h-28 items-end justify-between gap-1 px-1 opacity-45">
-                        {CHART_BARS.map((h, i) => (
+                        {liveBars.map((h, i) => (
                           <div
                             key={i}
-                            className="w-1.5 rounded-t-full bg-white/90"
+                            className="w-1.5 rounded-t-full bg-white/90 transition-all duration-300"
                             style={{ height: `${h}%` }}
                           />
                         ))}
@@ -1404,28 +1473,28 @@ export function MobileWalletExperience() {
                         preserveAspectRatio="none"
                       >
                         <path
-                          d="M0 78 C46 72, 74 58, 114 70 C158 82, 198 86, 240 62 C272 44, 298 62, 320 48"
+                          d={analyticsTotalPath}
                           stroke="#593A29"
-                          strokeWidth="1.6"
-                          strokeOpacity="0.7"
+                          strokeWidth="1.8"
+                          strokeOpacity="0.78"
                         />
                         <path
-                          d="M0 64 C48 68, 86 84, 134 74 C180 64, 212 88, 256 76 C284 68, 304 54, 320 60"
+                          d={analyticsVaultPath}
                           stroke="#B88759"
                           strokeWidth="1.5"
                         />
-                        <line x1="238" y1="24" x2="238" y2="110" stroke="#593A29" strokeWidth="1.6" />
-                        <circle cx="238" cy="63" r="4.5" fill="#ffffff" stroke="#593A29" strokeWidth="2.5" />
+                        <line x1="296" y1="18" x2="296" y2="110" stroke="#593A29" strokeWidth="1.5" />
+                        <circle cx="296" cy={activeMarkerY} r="4.5" fill="#ffffff" stroke="#593A29" strokeWidth="2.5" />
                       </svg>
 
-                      <span className="absolute right-[13%] top-1 inline-flex items-center gap-1 rounded-lg bg-[#593a29] px-2.5 py-0.5 font-mono-code text-[10px] font-semibold text-white">
+                      <span className="absolute right-3 top-1 inline-flex items-center gap-1 rounded-lg bg-[#593a29] px-2.5 py-0.5 font-mono-code text-[10px] font-semibold text-white">
                         <EthSymbol className="h-2.5 w-2.5" />
-                        {vaultText}
+                        {totalEthText}
                       </span>
 
                       <div className="mt-2 grid grid-cols-7 text-center text-[10px] text-[#7c6a5e]">
-                        {WEEK_DAYS.map((d) => (
-                          <div key={d.num} className={d.active ? 'font-bold text-[#14100e]' : ''}>
+                        {liveWeekDays.map((d) => (
+                          <div key={`${d.num}-${d.label}`} className={d.active ? 'font-bold text-[#14100e]' : ''}>
                             <div>{d.num}</div>
                             <div>{d.label}</div>
                           </div>
@@ -1434,7 +1503,7 @@ export function MobileWalletExperience() {
 
                       <div className="mt-2.5 flex justify-center">
                         <span className="rounded-full bg-white/90 px-3.5 py-0.5 text-[10.5px] font-semibold text-[#52463e] shadow-xs">
-                          This Week
+                          {isOnline ? 'Live Balance' : 'Offline Snapshot'}
                         </span>
                       </div>
                     </div>
@@ -1444,7 +1513,8 @@ export function MobileWalletExperience() {
                       <button
                         type="button"
                         onClick={() => {
-                          setSendMode('onchain');
+                          setAmountInput('0.000');
+                          setAmountPristine(true);
                           setScreen('send');
                         }}
                         className="flex w-full items-center justify-between rounded-[20px] border border-white/85 bg-white/75 px-4 py-3 text-left shadow-xs backdrop-blur-md"
@@ -1549,32 +1619,9 @@ export function MobileWalletExperience() {
                         </button>
                       </div>
 
-                      {/* Transfer Capsule: Source Switcher + Username/Address with Verified Tick */}
+                      {/* Transfer Capsule: Single Destination Field + Smart Online/Offline Detection */}
                       <div className="mt-3 rounded-[22px] border border-white/85 bg-white/75 p-3 shadow-xs backdrop-blur-md">
-                        <div className="grid grid-cols-2 gap-1.5 rounded-[14px] bg-[#f4efe9] p-1">
-                          <button
-                            id="btn-send-from-vault"
-                            type="button"
-                            onClick={() => setSendMode('offline')}
-                            className={`rounded-[11px] py-1.5 text-[11.5px] font-semibold transition ${
-                              sendMode === 'offline' ? ROCK_BTN : 'text-[#6b5e54]'
-                            }`}
-                          >
-                            Offline Vault
-                          </button>
-                          <button
-                            id="btn-send-from-wallet"
-                            type="button"
-                            onClick={() => setSendMode('onchain')}
-                            className={`rounded-[11px] py-1.5 text-[11.5px] font-semibold transition ${
-                              sendMode === 'onchain' ? ROCK_BTN : 'text-[#6b5e54]'
-                            }`}
-                          >
-                            Main Wallet
-                          </button>
-                        </div>
-
-                        <div className="mt-2.5 flex items-center gap-2 rounded-[14px] border border-[#e6ded4] bg-white px-3 py-2.5">
+                        <div className="flex items-center gap-2 rounded-[14px] border border-[#e6ded4] bg-white px-3 py-2.5">
                           <span className="text-[11px] font-semibold uppercase tracking-wider text-[#7c6a5e]">
                             To
                           </span>
@@ -1594,14 +1641,32 @@ export function MobileWalletExperience() {
                           )}
                         </div>
 
-                        <div className="mt-2 flex items-center justify-between px-1 text-[11px] text-[#7c6a5e]">
-                          <span>
-                            {sendMode === 'offline' ? 'Sends a Relic offline' : 'Direct transfer'}
-                          </span>
+                        <div className="mt-2.5 flex items-center justify-between gap-2 px-0.5 text-[11px]">
+                          {!isOnline ? (
+                            <span
+                              id="send-mode-indicator"
+                              className="inline-flex items-center gap-1.5 rounded-full border border-[#d9c7b6] px-2.5 py-0.5 text-[10.5px] font-semibold text-[#593a29]"
+                              style={{
+                                backgroundImage:
+                                  'radial-gradient(#593a29 0.55px, transparent 0.55px), linear-gradient(135deg, #f5ede3 0%, #eadbc9 100%)',
+                                backgroundSize: '6px 6px, 100% 100%',
+                              }}
+                            >
+                              <svg viewBox="0 0 12 12" fill="none" className="h-2.5 w-2.5 shrink-0" aria-hidden="true">
+                                <path d="M6 1L10.5 3.6L11 8L6 11L1.5 8L2 3.6L6 1Z" fill="#593a29" />
+                                <path d="M6 1L10.5 3.6L6 5.6L2 3.6L6 1Z" fill="#9a6e54" />
+                              </svg>
+                              <span>Sending as Relic</span>
+                            </span>
+                          ) : (
+                            <span id="send-mode-indicator" className="font-medium text-[#7c6a5e]">
+                              Direct transfer
+                            </span>
+                          )}
                           <span className="inline-flex items-center gap-1 font-semibold tabular-nums text-[#593a29]">
                             <span>Available:</span>
                             <EthSymbol className="h-3 w-3" />
-                            <span>{sendMode === 'offline' ? vaultText : eoaText}</span>
+                            <span>{!isOnline ? vaultText : eoaText}</span>
                           </span>
                         </div>
                       </div>
@@ -1975,7 +2040,7 @@ export function MobileWalletExperience() {
 
                       {activeRelicIndex !== null && inbox[activeRelicIndex] ? (
                         /* INTERACTIVE CRACK-TO-OPEN RELIC CHAMBER */
-                        <div className="mt-6 flex flex-col items-center rounded-[28px] border border-white/85 bg-white/75 px-5 py-8 text-center shadow-[0_18px_40px_rgba(28,23,20,0.08)] backdrop-blur-xl">
+                        <div className="mt-6 flex flex-col items-center rounded-[28px] border border-white/85 bg-white/75 px-5 py-8 text-center backdrop-blur-xl">
                           <span className="rounded-full bg-[#eed8b8] px-3.5 py-1 text-[11.5px] font-bold text-[#5c3d2c]">
                             {inbox[activeRelicIndex].relicName}
                           </span>
@@ -1985,7 +2050,7 @@ export function MobileWalletExperience() {
                             type="button"
                             disabled={claimingRelic || Boolean(revealedAmountText)}
                             onClick={() => handleTapPendingRelic(activeRelicIndex)}
-                            className="my-6 flex flex-col items-center focus:outline-none"
+                            className="my-6 flex flex-col items-center transition-transform active:scale-95 focus:outline-none"
                           >
                             <ObsidianRelicStone
                               amountEth={Number(
@@ -1996,6 +2061,19 @@ export function MobileWalletExperience() {
                               size="lg"
                             />
                           </button>
+
+                          {!revealedAmountText && (
+                            <div className="mb-3 flex w-36 items-center gap-1.5" aria-hidden="true">
+                              {[1, 2, 3].map((step) => (
+                                <span
+                                  key={step}
+                                  className={`h-1.5 flex-1 rounded-full transition-all duration-300 ${
+                                    crackStage >= step ? 'bg-[#593a29]' : 'bg-[#e6ded4]'
+                                  }`}
+                                />
+                              ))}
+                            </div>
+                          )}
 
                           {revealedAmountText ? (
                             <div className="mt-2">
@@ -2081,8 +2159,8 @@ export function MobileWalletExperience() {
 
                 {/* ==================== NOTIFICATIONS SHEET ==================== */}
                 {showNotificationsSheet && (
-                  <div className="absolute inset-0 z-30 flex items-end bg-[#14100e]/55 backdrop-blur-[2px]">
-                    <div className="max-h-[82dvh] w-full overflow-y-auto rounded-t-[28px] bg-white p-5 pb-[max(1.5rem,env(safe-area-inset-bottom))]">
+                  <div className="absolute inset-0 z-30 flex items-end bg-[#14100e]/25 backdrop-blur-[6px]">
+                    <div className="max-h-[82dvh] w-full overflow-y-auto rounded-t-[28px] border-t border-white/90 bg-white p-5 pb-[max(1.5rem,env(safe-area-inset-bottom))]">
                       <div className="flex items-center justify-between">
                         <div className="flex items-center gap-2">
                           <RelicBellSolidIcon className="h-4.5 w-4.5" />
@@ -2114,7 +2192,7 @@ export function MobileWalletExperience() {
                       <div className="mt-4 space-y-2">
                         {notifications.length === 0 ? (
                           <div className="rounded-[18px] border border-[#f0e9df] bg-[#faf8f5] p-6 text-center">
-                            <div className="mx-auto mb-2.5 flex h-11 w-11 items-center justify-center rounded-[14px] border border-white bg-gradient-to-br from-[#f8f5f1] to-[#ebe4dc] shadow-xs">
+                            <div className="mx-auto mb-2.5 flex h-11 w-11 items-center justify-center rounded-[14px] border border-[#e6ded4] bg-[#f8f5f1]">
                               <RelicBellSolidIcon className="h-5 w-5" />
                             </div>
                             <p className="text-[12.5px] font-medium text-[#52463e]">
@@ -2130,7 +2208,7 @@ export function MobileWalletExperience() {
                               key={item.id}
                               className="flex items-start gap-3 rounded-[16px] border border-[#efe9e2] bg-[#faf9f7] p-3"
                             >
-                              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[12px] border border-white bg-gradient-to-br from-[#f8f5f1] to-[#ebe4dc] shadow-xs">
+                              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[12px] border border-[#e6ded4] bg-[#f8f5f1]">
                                 {item.kind === 'received' ? (
                                   <ActivityReceivedStoneIcon className="h-5 w-5" />
                                 ) : item.kind === 'sent' ? (
@@ -2162,8 +2240,8 @@ export function MobileWalletExperience() {
 
                 {/* ==================== SETTINGS SHEET (Zero Green / Zero Thin Outline Icons) ==================== */}
                 {showSettingsSheet && wallet && (
-                  <div className="absolute inset-0 z-30 flex items-end bg-[#14100e]/55 backdrop-blur-[2px]">
-                    <div className="max-h-[88dvh] w-full overflow-y-auto rounded-t-[28px] bg-white p-5 pb-[max(1.5rem,env(safe-area-inset-bottom))]">
+                  <div className="absolute inset-0 z-30 flex items-end bg-[#14100e]/25 backdrop-blur-[6px]">
+                    <div className="max-h-[88dvh] w-full overflow-y-auto rounded-t-[28px] border-t border-white/90 bg-white p-5 pb-[max(1.5rem,env(safe-area-inset-bottom))]">
                       <div className="flex items-center justify-between">
                         <div className="flex items-center gap-2">
                           {settingsTab !== 'menu' ? (
@@ -2231,7 +2309,7 @@ export function MobileWalletExperience() {
                                 setCopiedAddr(true);
                                 setTimeout(() => setCopiedAddr(false), 1200);
                               }}
-                              className="inline-flex items-center gap-1 rounded-full bg-white px-3 py-1.5 text-[11px] font-semibold text-[#593a29] shadow-xs"
+                              className="inline-flex items-center gap-1 rounded-full border border-[#e6ded4] bg-white px-3 py-1.5 text-[11px] font-semibold text-[#593a29]"
                             >
                               {copiedAddr ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
                               {copiedAddr ? 'Copied' : 'Copy'}
@@ -2249,7 +2327,7 @@ export function MobileWalletExperience() {
                             className="flex w-full items-center justify-between rounded-[16px] border border-[#f0e9df] bg-[#faf8f5] px-3.5 py-3 text-left"
                           >
                             <div className="flex items-center gap-3">
-                              <div className="flex h-9 w-9 items-center justify-center rounded-[12px] bg-white shadow-xs">
+                              <div className="flex h-9 w-9 items-center justify-center rounded-[12px] border border-[#e6ded4] bg-white">
                                 <RelicShieldSolidIcon className="h-4.5 w-4.5" />
                               </div>
                               <div>
@@ -2275,7 +2353,7 @@ export function MobileWalletExperience() {
                             className="flex w-full items-center justify-between rounded-[16px] border border-[#f0e9df] bg-[#faf8f5] px-3.5 py-3 text-left"
                           >
                             <div className="flex items-center gap-3">
-                              <div className="flex h-9 w-9 items-center justify-center rounded-[12px] bg-white shadow-xs">
+                              <div className="flex h-9 w-9 items-center justify-center rounded-[12px] border border-[#e6ded4] bg-white">
                                 <RelicKeySolidIcon className="h-4.5 w-4.5" />
                               </div>
                               <div>
@@ -2303,7 +2381,7 @@ export function MobileWalletExperience() {
                             className="flex w-full items-center justify-between rounded-[16px] border border-[#f0e9df] bg-[#faf8f5] px-3.5 py-3 text-left"
                           >
                             <div className="flex items-center gap-3">
-                              <div className="flex h-9 w-9 items-center justify-center rounded-[12px] bg-white shadow-xs">
+                              <div className="flex h-9 w-9 items-center justify-center rounded-[12px] border border-[#e6ded4] bg-white">
                                 <RelicPasscodeSolidIcon className="h-4.5 w-4.5" />
                               </div>
                               <div>
@@ -2325,7 +2403,7 @@ export function MobileWalletExperience() {
                             className="flex w-full items-center justify-between rounded-[16px] border border-[#f0e9df] bg-[#faf8f5] px-3.5 py-3 text-left"
                           >
                             <div className="flex items-center gap-3">
-                              <div className="flex h-9 w-9 items-center justify-center rounded-[12px] bg-white shadow-xs">
+                              <div className="flex h-9 w-9 items-center justify-center rounded-[12px] border border-[#e6ded4] bg-white">
                                 <RelicNetworkStoneIcon className="h-4.5 w-4.5" />
                               </div>
                               <div>
