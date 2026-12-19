@@ -38,24 +38,33 @@ const REDIS_ADDRS_KEY = 'relic:v1:addrs';
 const REDIS_RELICS_KEY = 'relic:v1:relics';
 const REDIS_LAST_NUM_KEY = 'relic:v1:last_num';
 
-function getRedisConfig(): { url: string; token: string } | null {
-  const url = (
-    process.env.UPSTASH_REDIS_REST_URL ||
-    process.env.KV_REST_API_URL ||
-    process.env.RELIC_KV_REST_URL ||
-    ''
-  )
-    .trim()
-    .replace(/\/+$/, '');
-  const token = (
-    process.env.UPSTASH_REDIS_REST_TOKEN ||
-    process.env.KV_REST_API_TOKEN ||
-    process.env.RELIC_KV_REST_TOKEN ||
-    ''
-  ).trim();
+export function getRedisConfig(): { url: string; token: string; keySource: string } | null {
+  const candidates: Array<[string, string]> = [
+    ['UPSTASH_REDIS_REST_URL', 'UPSTASH_REDIS_REST_TOKEN'],
+    ['KV_REST_API_URL', 'KV_REST_API_TOKEN'],
+    ['STORAGE_KV_REST_API_URL', 'STORAGE_KV_REST_API_TOKEN'],
+    ['STORAGE_REST_API_URL', 'STORAGE_REST_API_TOKEN'],
+    ['STORAGE_UPSTASH_REDIS_REST_URL', 'STORAGE_UPSTASH_REDIS_REST_TOKEN'],
+    ['STORAGE_REDIS_REST_URL', 'STORAGE_REDIS_REST_TOKEN'],
+    ['RELIC_KV_REST_URL', 'RELIC_KV_REST_TOKEN'],
+  ];
 
-  if (!url || !token) return null;
-  return { url, token };
+  for (const [urlKey, tokKey] of candidates) {
+    const url = (process.env[urlKey] || '').trim().replace(/\/+$/, '');
+    const token = (process.env[tokKey] || '').trim();
+    if (url && token) return { url, token, keySource: urlKey };
+  }
+
+  for (const key of Object.keys(process.env)) {
+    if (key.endsWith('_REST_API_URL') || key.endsWith('_REDIS_REST_URL')) {
+      const prefix = key.slice(0, -'_URL'.length);
+      const url = (process.env[key] || '').trim().replace(/\/+$/, '');
+      const token = (process.env[`${prefix}_TOKEN`] || '').trim();
+      if (url && token) return { url, token, keySource: key };
+    }
+  }
+
+  return null;
 }
 
 export function getStorageBackendMode(): StorageBackendMode {

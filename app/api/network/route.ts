@@ -4,6 +4,7 @@ import {
   cleanUsername,
   getDirectoryByAddress,
   getDirectoryUser,
+  getRedisConfig,
   getStorageBackendMode,
   listDirectoryUsers,
   listRelics,
@@ -20,9 +21,11 @@ export async function GET(req: NextRequest) {
   const type = req.nextUrl.searchParams.get('type') || 'health';
 
   if (type === 'health') {
+    const cfg = getRedisConfig();
     return NextResponse.json({
       ok: true,
       storageMode: getStorageBackendMode(),
+      kvSource: cfg?.keySource || null,
     });
   }
 
