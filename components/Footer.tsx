@@ -14,7 +14,7 @@ export function Footer() {
               <span className="text-[18px] font-semibold tracking-[-0.02em]">Relic</span>
             </Link>
             <p className="mt-3 max-w-[280px] text-[13.5px] leading-relaxed text-[#6b5e54]">
-              Offline-first peer-to-peer Solana and USDC payments backed by durable nonce vaults.
+              Offline-first peer-to-peer Solana payments backed by durable nonce vaults.
             </p>
             <a
               href="https://explorer.solana.com/?cluster=devnet"
@@ -59,7 +59,7 @@ export function Footer() {
             <ul className="mt-4 space-y-2.5 text-[13.5px] text-[#52463e]">
               <li>Signed Offline Relics</li>
               <li>Durable Nonce Locks</li>
-              <li>SOL &amp; USDC Only</li>
+              <li>SOL Only</li>
               <li>Replay Protection</li>
             </ul>
           </div>
@@ -82,23 +82,12 @@ export function Footer() {
                   <ArrowUpRight className="h-3.5 w-3.5" />
                 </a>
               </li>
-              <li>
-                <a
-                  href="https://faucet.circle.com"
-                  target="_blank"
-                  rel="noreferrer"
-                  className="inline-flex items-center gap-1 hover:text-[#7a543e]"
-                >
-                  <span>USDC Faucet</span>
-                  <ArrowUpRight className="h-3.5 w-3.5" />
-                </a>
-              </li>
             </ul>
           </div>
         </div>
 
         <div className="mt-12 flex flex-col items-start justify-between gap-3 border-t border-[#e6ded4] pt-6 text-[12px] text-[#8d7d71] sm:flex-row sm:items-center">
-          <span>© 2026 Relic. Built for offline-first Solana &amp; USDC payments.</span>
+          <span>© 2026 Relic. Built for offline-first Solana payments.</span>
           <span className="font-mono-code text-[#7a543e]">Solana Devnet</span>
         </div>
       </div>

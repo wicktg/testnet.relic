@@ -25,7 +25,7 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({
       ok: true,
       network: 'solana-devnet',
-      assets: ['SOL', 'USDC'],
+      assets: ['SOL'],
       storageMode: getStorageBackendMode(),
       kvSource: cfg?.keySource || null,
     });

@@ -7,7 +7,6 @@ import {
   RelicNetworkStoneIcon,
   RelicShieldSolidIcon,
   SolSymbol,
-  UsdcSymbol,
 } from './RelicBrandIcons';
 
 export function ArchitectureHorizonSection() {
@@ -31,9 +30,8 @@ export function ArchitectureHorizonSection() {
 
             <h2 className="mt-5 max-w-[540px] text-[2.2rem] font-semibold leading-[1.06] tracking-[-0.035em] sm:text-[3.2rem]">
               Built to move{' '}
-              <span className="inline-flex items-center gap-1.5 align-baseline">
+              <span className="inline-flex items-center align-baseline">
                 <SolSymbol className="inline h-8 w-8 text-[#e8d5c2]" />
-                <UsdcSymbol className="inline h-8 w-8 text-[#e8d5c2]" />
               </span>
               <br />
               across zero-signal
@@ -45,7 +43,7 @@ export function ArchitectureHorizonSection() {
           <div className="max-w-[360px]">
             <div className="mb-5 h-px w-full bg-white/25" />
             <p className="text-[14px] leading-relaxed text-[#ddd1c7]">
-              Send Solana or USDC face to face when mobile data drops. Durable nonces keep signed transactions valid until either party reconnects.
+              Send native SOL face to face when mobile data drops. Durable nonces keep signed transactions valid until either party reconnects.
             </p>
             <div className="mt-6">
               <Link
@@ -88,12 +86,10 @@ export function ArchitectureHorizonSection() {
             </p>
 
             <div className="mt-5 flex items-center justify-between rounded-[16px] border border-[#ede5dc] bg-[#faf8f5] px-3.5 py-2.5 text-[12px]">
-              <span className="font-medium text-[#6b5e54]">Supported coins</span>
+              <span className="font-medium text-[#6b5e54]">Supported coin</span>
               <span className="inline-flex items-center gap-1.5 font-semibold text-[#593a29]">
                 <SolSymbol className="h-3.5 w-3.5" />
-                <span>SOL ·</span>
-                <UsdcSymbol className="h-3.5 w-3.5" />
-                <span>USDC</span>
+                <span>SOL Only</span>
               </span>
             </div>
           </div>
@@ -146,10 +142,10 @@ export function ArchitectureHorizonSection() {
             </div>
 
             <h3 className="mt-5 text-[1.15rem] font-semibold tracking-[-0.02em] text-[#1c1714]">
-              Persistent Relay &amp; SPL Claim
+              Persistent Relay &amp; One-Tap Claim
             </h3>
             <p className="mt-2 text-[13.5px] leading-relaxed text-[#6b5e54]">
-              Usernames resolve without copying Solana public keys. Sender vaults cover network fees and token account creation automatically when claiming USDC.
+              Usernames resolve without copying Solana public keys. Sender vaults cover network fees automatically when claiming a SOL Relic.
             </p>
 
             <div className="mt-5 flex items-center justify-between rounded-[16px] border border-[#ede5dc] bg-[#faf8f5] px-3.5 py-2.5 text-[12px]">
@@ -171,7 +167,7 @@ export function ArchitectureHorizonSection() {
             <div className="mt-1 inline-flex items-center gap-1.5 text-[13px] font-semibold text-[#1c1714]">
               <span>Lock</span>
               <SolSymbol className="h-3.5 w-3.5 text-[#593a29]" />
-              <UsdcSymbol className="h-3.5 w-3.5 text-[#593a29]" />
+              <span>SOL</span>
             </div>
           </div>
 

@@ -20,9 +20,8 @@ interface TierPalette {
   crack: string;
 }
 
-function getTierPalette(amount: number, asset: RelicAsset = 'SOL'): TierPalette {
-  // Normalize to USD-equivalent visual tiers: SOL (~$100 scale) vs USDC ($1 scale)
-  const usdScore = asset === 'USDC' ? amount : amount * 100;
+function getTierPalette(amount: number, _asset: RelicAsset = 'SOL'): TierPalette {
+  const usdScore = amount * 100;
 
   if (usdScore >= 250) {
     return {

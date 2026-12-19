@@ -601,9 +601,7 @@ export async function markServerRelicClaimed(id: string, claimTx?: string): Prom
 
 export interface CachedBalanceSnapshot {
   mainSolLamports: bigint;
-  mainUsdcUnits: bigint;
   vaultSolLamports: bigint;
-  vaultUsdcUnits: bigint;
   updatedAt: number;
 }
 
@@ -611,8 +609,6 @@ export interface BalanceHistoryPoint {
   time: number;
   totalSol: number;
   vaultSol: number;
-  totalUsdc: number;
-  vaultUsdc: number;
 }
 
 export function getBalanceHistory(): BalanceHistoryPoint[] {
@@ -621,15 +617,11 @@ export function getBalanceHistory(): BalanceHistoryPoint[] {
 
 export function recordBalancePoint(
   totalSol: number,
-  vaultSol: number,
-  totalUsdc: number,
-  vaultUsdc: number
+  vaultSol: number
 ): BalanceHistoryPoint[] {
   const list = getBalanceHistory();
   const sTotSol = Number.isFinite(totalSol) ? Math.max(0, totalSol) : 0;
   const sValSol = Number.isFinite(vaultSol) ? Math.max(0, vaultSol) : 0;
-  const sTotUsdc = Number.isFinite(totalUsdc) ? Math.max(0, totalUsdc) : 0;
-  const sValUsdc = Number.isFinite(vaultUsdc) ? Math.max(0, vaultUsdc) : 0;
   const now = Date.now();
   const last = list[list.length - 1];
 
@@ -637,15 +629,13 @@ export function recordBalancePoint(
     !last ||
     Math.abs(last.totalSol - sTotSol) > 1e-7 ||
     Math.abs(last.vaultSol - sValSol) > 1e-7 ||
-    Math.abs(last.totalUsdc - sTotUsdc) > 1e-5 ||
-    Math.abs(last.vaultUsdc - sValUsdc) > 1e-5 ||
     now - last.time >= 120_000;
 
   if (!changed) return list;
 
   const next = [
     ...list,
-    { time: now, totalSol: sTotSol, vaultSol: sValSol, totalUsdc: sTotUsdc, vaultUsdc: sValUsdc },
+    { time: now, totalSol: sTotSol, vaultSol: sValSol },
   ].slice(-36);
   writeJson(KEYS.balanceHistory, next);
   void dbSetKv(KEYS.balanceHistory, JSON.stringify(next));
@@ -655,9 +645,7 @@ export function recordBalancePoint(
 export function saveCachedBalances(snap: Omit<CachedBalanceSnapshot, 'updatedAt'>): void {
   const raw = JSON.stringify({
     mainSolLamports: snap.mainSolLamports.toString(),
-    mainUsdcUnits: snap.mainUsdcUnits.toString(),
     vaultSolLamports: snap.vaultSolLamports.toString(),
-    vaultUsdcUnits: snap.vaultUsdcUnits.toString(),
     updatedAt: Date.now(),
   });
   localStorage.setItem(KEYS.cachedBalances, raw);
@@ -665,9 +653,7 @@ export function saveCachedBalances(snap: Omit<CachedBalanceSnapshot, 'updatedAt'
 
   recordBalancePoint(
     Number(snap.mainSolLamports + snap.vaultSolLamports) / 1e9,
-    Number(snap.vaultSolLamports) / 1e9,
-    Number(snap.mainUsdcUnits + snap.vaultUsdcUnits) / 1e6,
-    Number(snap.vaultUsdcUnits) / 1e6
+    Number(snap.vaultSolLamports) / 1e9
   );
 }
 
@@ -678,9 +664,7 @@ export function getCachedBalances(): CachedBalanceSnapshot | null {
     const p = JSON.parse(raw) as Record<string, string | number | undefined>;
     return {
       mainSolLamports: BigInt(p.mainSolLamports || '0'),
-      mainUsdcUnits: BigInt(p.mainUsdcUnits || '0'),
       vaultSolLamports: BigInt(p.vaultSolLamports || '0'),
-      vaultUsdcUnits: BigInt(p.vaultUsdcUnits || '0'),
       updatedAt: Number(p.updatedAt || Date.now()),
     };
   } catch {

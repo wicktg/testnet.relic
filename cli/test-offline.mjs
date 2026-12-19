@@ -56,25 +56,25 @@ test('offline SOL Relic signing, durable nonce tx embedding, and verification su
   assert.equal(seen.size, 1);
 });
 
-test('offline USDC Relic signing with 6 decimals + SPL Durable Nonce tx verifies cleanly offline', async () => {
+test('offline SOL parsing preserves 9 lamport decimals accurately', async () => {
   const now = 1_800_000_000;
-  const usdcUnits = parseAssetAmount('12.50', 'USDC');
-  assert.equal(usdcUnits, 12_500_000n);
+  const solLamports = parseAssetAmount('1.25', 'SOL');
+  assert.equal(solLamports, 1_250_000_000n);
 
   const payload = await signRelicOffline({
     mainAddress: alice.address,
     vaultSecretKeyBase58: alice.vaultSecretKeyBase58,
     receiver: BOB_KP.publicKey.toBase58(),
-    asset: 'USDC',
-    amountBaseUnits: usdcUnits,
+    asset: 'SOL',
+    amountBaseUnits: solLamports,
     nonce: 2n,
     expiry: BigInt(now + 600),
     durableNonceAccount: NONCE_KP.publicKey.toBase58(),
     durableNonceValue: FAKE_BLOCKHASH,
   });
 
-  assert.equal(payload.asset, 'USDC');
-  assert.equal(payload.decimals, 6);
+  assert.equal(payload.asset, 'SOL');
+  assert.equal(payload.decimals, 9);
   assert.ok(payload.durableTxBase64);
 
   const res = await verifyRelicOffline(payload, {
@@ -90,14 +90,14 @@ test('offline verify rejects tampered amount, receiver, unsupported asset, or wr
     mainAddress: alice.address,
     vaultSecretKeyBase58: alice.vaultSecretKeyBase58,
     receiver: BOB_KP.publicKey.toBase58(),
-    asset: 'USDC',
-    amountBaseUnits: parseAssetAmount('5', 'USDC'),
+    asset: 'SOL',
+    amountBaseUnits: parseAssetAmount('0.5', 'SOL'),
     nonce: 3n,
     expiry: BigInt(now + 600),
   });
 
   const tamperedAmt = structuredClone(payload);
-  tamperedAmt.relic.amount = parseAssetAmount('500', 'USDC').toString();
+  tamperedAmt.relic.amount = parseAssetAmount('500', 'SOL').toString();
   const r1 = await verifyRelicOffline(tamperedAmt, { nowSeconds: now });
   assert.equal(r1.valid, false);
   assert.match(r1.reason, /signature/i);
@@ -113,6 +113,7 @@ test('offline verify rejects tampered amount, receiver, unsupported asset, or wr
   assert.equal(r3.valid, false);
   assert.match(r3.reason, /different wallet/i);
 
+  assert.throws(() => parseAssetAmount('1', 'USDC'), /Unsupported asset/);
   assert.throws(() => parseAssetAmount('1', 'ETH'), /Unsupported asset/);
 });
 

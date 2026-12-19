@@ -1,18 +1,10 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import {
-  ASSOCIATED_TOKEN_PROGRAM_ID,
-  TOKEN_PROGRAM_ID,
-  createAssociatedTokenAccountIdempotentInstruction,
-  createTransferCheckedInstruction,
-  getAssociatedTokenAddressSync,
-} from '@solana/spl-token';
 import { Keypair, LAMPORTS_PER_SOL, PublicKey, SystemProgram, Transaction } from '@solana/web3.js';
 import bs58 from 'bs58';
 import {
   SOLANA_EXPLORER_URL,
   SOLANA_RPC_URL,
-  USDC_MINT_DEVNET,
   createVaultDurableNonceAccount,
   createWalletRecord,
   fetchDurableNonceState,
@@ -20,7 +12,6 @@ import {
   formatAssetAmount,
   getSolanaConnection,
   loadJson,
-  nonceKey,
   parseAssetAmount,
   saveJson,
   signRelicOffline,
@@ -109,9 +100,7 @@ async function main() {
           mainAddress: w.address,
           vaultAddress: w.vaultAddress,
           mainSol: formatAssetAmount(mainBal.solLamports, 'SOL'),
-          mainUsdc: formatAssetAmount(mainBal.usdcBaseUnits, 'USDC'),
           vaultSol: formatAssetAmount(vaultBal.solLamports, 'SOL'),
-          vaultUsdc: formatAssetAmount(vaultBal.usdcBaseUnits, 'USDC'),
         },
         null,
         2
@@ -133,32 +122,20 @@ async function main() {
 
   if (cmd === 'lock') {
     const name = flags.name || 'sender';
-    const asset = (flags.asset || 'SOL').toUpperCase();
-    const amount = flags.amount || (asset === 'USDC' ? '5' : '0.05');
+    const amount = flags.amount || '0.05';
     const w = requireWallet(name);
     const conn = getSolanaConnection(flags.rpc || SOLANA_RPC_URL);
     const mainKp = Keypair.fromSecretKey(bs58.decode(w.secretKeyBase58));
     const vaultKp = Keypair.fromSecretKey(bs58.decode(w.vaultSecretKeyBase58));
-    const units = parseAssetAmount(amount, asset);
+    const units = parseAssetAmount(amount, 'SOL');
 
-    const tx = new Transaction();
-    if (asset === 'SOL') {
-      tx.add(
-        SystemProgram.transfer({
-          fromPubkey: mainKp.publicKey,
-          toPubkey: vaultKp.publicKey,
-          lamports: Number(units),
-        })
-      );
-    } else {
-      const mint = new PublicKey(USDC_MINT_DEVNET);
-      const srcAta = getAssociatedTokenAddressSync(mint, mainKp.publicKey, false, TOKEN_PROGRAM_ID, ASSOCIATED_TOKEN_PROGRAM_ID);
-      const dstAta = getAssociatedTokenAddressSync(mint, vaultKp.publicKey, false, TOKEN_PROGRAM_ID, ASSOCIATED_TOKEN_PROGRAM_ID);
-      tx.add(
-        createAssociatedTokenAccountIdempotentInstruction(mainKp.publicKey, dstAta, vaultKp.publicKey, mint, TOKEN_PROGRAM_ID, ASSOCIATED_TOKEN_PROGRAM_ID),
-        createTransferCheckedInstruction(srcAta, mint, dstAta, mainKp.publicKey, units, 6, [], TOKEN_PROGRAM_ID)
-      );
-    }
+    const tx = new Transaction().add(
+      SystemProgram.transfer({
+        fromPubkey: mainKp.publicKey,
+        toPubkey: vaultKp.publicKey,
+        lamports: Number(units),
+      })
+    );
 
     const latest = await conn.getLatestBlockhash('confirmed');
     tx.recentBlockhash = latest.blockhash;
@@ -180,15 +157,14 @@ async function main() {
       }
     }
 
-    console.log(JSON.stringify({ ok: true, asset, amount, tx: sig, nonceAccount: nonces[name].nonceAccountAddress }, null, 2));
+    console.log(JSON.stringify({ ok: true, asset: 'SOL', amount, tx: sig, nonceAccount: nonces[name].nonceAccountAddress }, null, 2));
     return;
   }
 
   if (cmd === 'send-offline') {
     const name = flags.name || 'sender';
-    const asset = (flags.asset || 'SOL').toUpperCase();
     const receiver = flags.to;
-    const amount = flags.amount || (asset === 'USDC' ? '1' : '0.01');
+    const amount = flags.amount || '0.01';
     const outFile = flags.out || path.join(STATE_DIR, 'last-relic.json');
     const w = requireWallet(name);
     const nonces = loadJson(NONCES_FILE, {});
@@ -197,8 +173,8 @@ async function main() {
       mainAddress: w.address,
       vaultSecretKeyBase58: w.vaultSecretKeyBase58,
       receiver,
-      asset,
-      amountBaseUnits: parseAssetAmount(amount, asset),
+      asset: 'SOL',
+      amountBaseUnits: parseAssetAmount(amount, 'SOL'),
       nonce: BigInt(flags.nonce || Date.now()),
       expiry: BigInt(Math.floor(Date.now() / 1000) + Number(flags.ttl || 86400)),
       durableNonceAccount: nc?.nonceAccountAddress || null,

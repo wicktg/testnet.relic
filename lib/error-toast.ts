@@ -15,7 +15,7 @@ export function formatShortError(input: unknown): string {
     return 'Enter a valid Solana wallet address.';
   }
   if (lower.includes('insufficient') || lower.includes('exceeds') || lower.includes('0x1')) {
-    return 'Not enough SOL or USDC balance.';
+    return 'Not enough SOL balance.';
   }
   if (lower.includes('429') || lower.includes('airdrop') || lower.includes('rate limit')) {
     return 'Solana faucet busy. Try again shortly.';

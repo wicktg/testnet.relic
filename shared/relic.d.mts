@@ -1,13 +1,11 @@
 import type { Connection, Keypair } from '@solana/web3.js';
 
-export type RelicAsset = 'SOL' | 'USDC';
+export type RelicAsset = 'SOL';
 
 export const SOLANA_CLUSTER: 'devnet';
 export const SOLANA_RPC_URL: string;
 export const SOLANA_EXPLORER_URL: string;
 export const SOLANA_FAUCET_URL: string;
-export const USDC_FAUCET_URL: string;
-export const USDC_MINT_DEVNET: string;
 export const PROTOCOL_NAME: string;
 export const PROTOCOL_VERSION: string;
 export const PROTOCOL_NETWORK: string;
@@ -107,7 +105,7 @@ export function getSolanaConnection(rpcUrl?: string): Connection;
 export function fetchSolanaWalletBalances(
   connection: Connection,
   ownerAddress: string
-): Promise<{ solLamports: bigint; usdcBaseUnits: bigint }>;
+): Promise<{ solLamports: bigint }>;
 
 export function fetchDurableNonceState(
   connection: Connection,

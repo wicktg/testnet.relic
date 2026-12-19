@@ -13,31 +13,12 @@ export function SolSymbol({ className = 'h-4 w-4', ...rest }: IconProps) {
   );
 }
 
-export function UsdcSymbol({ className = 'h-4 w-4', ...rest }: IconProps) {
-  return (
-    <svg className={className} viewBox="0 0 24 24" fill="none" aria-hidden="true" {...rest}>
-      <circle cx="12" cy="12" r="10" fill="currentColor" opacity="0.14" />
-      <circle cx="12" cy="12" r="9.2" stroke="currentColor" strokeWidth="1.7" />
-      <path
-        d="M12 6.8V17.2M14.3 9.5C14.3 8.5 13.3 7.8 12 7.8C10.7 7.8 9.8 8.5 9.8 9.4C9.8 10.4 10.7 10.9 12 11.2C13.3 11.5 14.4 12.1 14.4 13.2C14.4 14.2 13.4 15 12 15C10.6 15 9.7 14.3 9.7 13.3"
-        stroke="currentColor"
-        strokeWidth="1.7"
-        strokeLinecap="round"
-      />
-    </svg>
-  );
-}
-
 export function AssetSymbol({
-  asset = 'SOL',
+  asset: _asset = 'SOL',
   className = 'h-4 w-4',
   ...rest
 }: IconProps & { asset?: RelicAsset }) {
-  return asset === 'USDC' ? (
-    <UsdcSymbol className={className} {...rest} />
-  ) : (
-    <SolSymbol className={className} {...rest} />
-  );
+  return <SolSymbol className={className} {...rest} />;
 }
 
 export function RelicSendIcon({ className = 'h-5 w-5' }: IconProps) {

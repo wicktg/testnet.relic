@@ -1,6 +1,3 @@
-'use client';
-
-import { useState } from 'react';
 import Link from 'next/link';
 import { ArrowRight } from 'lucide-react';
 import {
@@ -10,7 +7,6 @@ import {
   RelicSendIcon,
   RelicShieldSolidIcon,
   SolSymbol,
-  UsdcSymbol,
 } from './RelicBrandIcons';
 import { RelicLogo } from './RelicLogo';
 
@@ -22,7 +18,7 @@ const LEFT_NODES = [
 
 const RIGHT_NODES = [
   { id: 'crystal', title: 'Obsidian Relics', pos: 'right-[15%] top-[92px]' },
-  { id: 'sol', title: 'Native SOL & USDC', pos: 'right-[5.5%] top-[192px]' },
+  { id: 'sol', title: 'Native SOL', pos: 'right-[5.5%] top-[192px]' },
   { id: 'lock', title: 'Durable Nonce Vault', pos: 'right-[15.5%] top-[312px]' },
 ];
 
@@ -36,18 +32,15 @@ function renderNodeIcon(id: string) {
       return <RelicSendIcon className="h-5 w-5" />;
     case 'crystal':
       return <RelicCrystalNavIcon className="h-5 w-5" />;
-    case 'sol':
-      return <SolSymbol className="h-5 w-5 text-[#593a29]" />;
     case 'lock':
       return <RelicLockIcon className="h-5 w-5" />;
+    case 'sol':
     default:
-      return <UsdcSymbol className="h-5 w-5 text-[#593a29]" />;
+      return <SolSymbol className="h-5 w-5 text-[#593a29]" />;
   }
 }
 
 export function HeroSection() {
-  const [phoneTab, setPhoneTab] = useState<'sol' | 'usdc'>('sol');
-
   return (
     <section className="relative overflow-hidden bg-gradient-to-b from-[#ffffff] via-[#faf8f5] to-[#faf8f5] px-4 pb-12 pt-14 text-center sm:px-6 md:pt-20">
       {/* Radiating Circuit Network (Desktop) */}
@@ -109,9 +102,6 @@ export function HeroSection() {
             <span className="flex h-10 w-10 items-center justify-center rounded-full border-2 border-white bg-gradient-to-br from-[#f3ede6] to-[#ded2c5] text-[#472d1f] shadow-md sm:h-11 sm:w-11">
               <SolSymbol className="h-5 w-5" />
             </span>
-            <span className="-ml-2.5 flex h-10 w-10 items-center justify-center rounded-full border-2 border-white bg-gradient-to-br from-[#faf8f5] to-[#e7dfd6] text-[#593a29] shadow-md sm:h-11 sm:w-11">
-              <UsdcSymbol className="h-5 w-5" />
-            </span>
           </span>{' '}
           <span className="text-[#7c6a5e]">Solana</span>
           <br />
@@ -119,7 +109,7 @@ export function HeroSection() {
         </h1>
 
         <p className="mx-auto mt-5 max-w-[460px] text-[14.5px] leading-relaxed text-[#6b5e54] sm:text-[15.5px]">
-          Send Solana and USDC with zero signal. Lock funds in your offline vault, pass a signed Relic to any friend, and crack it open on-chain.
+          Send native SOL with zero signal. Lock funds in your offline vault, pass a signed Relic to any friend, and crack it open on-chain.
         </p>
 
         <div className="mt-6">
@@ -167,64 +157,36 @@ export function HeroSection() {
                     </div>
 
                     <div className="mt-10">
-                      <div className="text-[11px] text-white/75">
-                        {phoneTab === 'sol' ? 'Locked SOL balance' : 'Offline USDC Relic'}
-                      </div>
+                      <div className="text-[11px] text-white/75">Locked SOL balance</div>
                       <div className="mt-0.5 inline-flex items-center gap-1.5 text-[28px] font-semibold leading-tight tracking-[-0.03em] tabular-nums text-white">
-                        {phoneTab === 'sol' ? (
-                          <SolSymbol className="h-5 w-5 text-[#e8d5c2]" />
-                        ) : (
-                          <UsdcSymbol className="h-5 w-5 text-[#e8d5c2]" />
-                        )}
-                        <span>{phoneTab === 'sol' ? '1.250' : '25.00'}</span>
+                        <SolSymbol className="h-5 w-5 text-[#e8d5c2]" />
+                        <span>1.250</span>
                       </div>
                     </div>
 
                     <div className="mt-4 flex gap-2">
-                      <button
-                        type="button"
-                        onClick={() => setPhoneTab('sol')}
-                        className={`rounded-full px-3.5 py-1 text-[11px] font-semibold transition ${
-                          phoneTab === 'sol'
-                            ? 'bg-white text-[#472d1f]'
-                            : 'bg-white/20 text-white hover:bg-white/30'
-                        }`}
-                      >
-                        SOL
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setPhoneTab('usdc')}
-                        className={`rounded-full px-3.5 py-1 text-[11px] font-semibold transition ${
-                          phoneTab === 'usdc'
-                            ? 'bg-white text-[#472d1f]'
-                            : 'bg-white/20 text-white hover:bg-white/30'
-                        }`}
-                      >
-                        USDC
-                      </button>
+                      <span className="inline-flex items-center gap-1.5 rounded-full bg-white px-3.5 py-1 text-[11px] font-semibold text-[#472d1f]">
+                        <SolSymbol className="h-3 w-3" />
+                        <span>SOL</span>
+                      </span>
                     </div>
 
                     <svg className="mt-5 h-16 w-full" viewBox="0 0 220 68" fill="none" aria-hidden="true">
                       <path
-                        d={
-                          phoneTab === 'sol'
-                            ? 'M8 56 L52 46 L94 49 L134 24 L172 34 L212 12'
-                            : 'M8 52 L56 38 L104 42 L144 18 L182 22 L212 8'
-                        }
+                        d="M8 56 L52 46 L94 49 L134 24 L172 34 L212 12"
                         stroke="rgba(255,255,255,0.85)"
                         strokeWidth="1.6"
                         strokeLinecap="round"
                         strokeLinejoin="round"
                       />
                       <circle cx="134" cy="24" r="3" fill="#ffffff" />
-                      <circle cx="212" cy={phoneTab === 'sol' ? '12' : '8'} r="3.5" fill="#d5b29b" />
+                      <circle cx="212" cy="12" r="3.5" fill="#d5b29b" />
                     </svg>
                   </div>
                 </div>
 
                 <p className="mx-auto max-w-[200px] text-center text-[11px] leading-snug text-white/85">
-                  Built for Solana &amp; USDC offline payments.
+                  Built for offline SOL payments.
                 </p>
               </div>
             </div>

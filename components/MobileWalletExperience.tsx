@@ -14,23 +14,13 @@ import {
   X,
 } from 'lucide-react';
 import {
-  ASSOCIATED_TOKEN_PROGRAM_ID,
-  TOKEN_PROGRAM_ID,
-  createAssociatedTokenAccountIdempotentInstruction,
-  createTransferCheckedInstruction,
-  getAssociatedTokenAddressSync,
-} from '@solana/spl-token';
-import {
-  LAMPORTS_PER_SOL,
   PublicKey,
   SystemProgram,
   Transaction,
 } from '@solana/web3.js';
 import {
   type RelicAsset,
-  SOLANA_CLUSTER,
   SOLANA_RPC_URL,
-  USDC_MINT_DEVNET,
   createVaultDurableNonceAccount,
   fetchDurableNonceState,
   fetchSolanaWalletBalances,
@@ -94,13 +84,13 @@ import {
   RelicGearIcon,
   RelicKeySolidIcon,
   RelicLockIcon,
-  RelicNetworkStoneIcon,
   RelicPasscodeSolidIcon,
   RelicPendingBadgeIcon,
   RelicReceiveIcon,
   RelicSendIcon,
   RelicShieldSolidIcon,
   RelicUnlockIcon,
+  SolSymbol,
   UsernameVerifiedTick,
 } from './RelicBrandIcons';
 import { RelicLogo } from './RelicLogo';
@@ -163,12 +153,9 @@ function formatShortTime(ts: number) {
   });
 }
 
-function formatAssetDisplay(baseUnits: bigint, asset: RelicAsset): string {
-  if (baseUnits <= 0n) return asset === 'USDC' ? '0.00' : '0.000';
-  const num = Number(formatAssetAmount(baseUnits, asset));
-  if (asset === 'USDC') {
-    return num.toFixed(2);
-  }
+function formatAssetDisplay(baseUnits: bigint, _asset: RelicAsset = 'SOL'): string {
+  if (baseUnits <= 0n) return '0.000';
+  const num = Number(formatAssetAmount(baseUnits, 'SOL'));
   if (num < 0.0001) return '<0.0001';
   const fixed4 = num.toFixed(4);
   return fixed4.endsWith('0') ? num.toFixed(3) : fixed4;
@@ -184,9 +171,7 @@ export function MobileWalletExperience() {
   const [usernameBusy, setUsernameBusy] = useState(false);
 
   const [isOnline, setIsOnline] = useState(true);
-  const [swStatus, setSwStatus] = useState('Offline Ready');
   const [screen, setScreen] = useState<WalletScreen>('home');
-  const [activeAsset, setActiveAsset] = useState<RelicAsset>('SOL');
 
   // Top Pop-up Error Toast
   const [topError, setTopError] = useState<string | null>(null);
@@ -213,7 +198,7 @@ export function MobileWalletExperience() {
 
   // Settings Modal Sub-views
   const [settingsTab, setSettingsTab] = useState<
-    'menu' | 'phrase' | 'privateKey' | 'password' | 'network' | 'reset'
+    'menu' | 'phrase' | 'privateKey' | 'password' | 'reset'
   >('menu');
   const [settingsPw, setSettingsPw] = useState('');
   const [settingsSecretUnlocked, setSettingsSecretUnlocked] = useState(false);
@@ -223,11 +208,9 @@ export function MobileWalletExperience() {
   const [nextPwConfirm, setNextPwConfirm] = useState('');
   const [showChangePw, setShowChangePw] = useState(false);
   const [pwChangeOk, setPwChangeOk] = useState(false);
-  const [airdropBusy, setAirdropBusy] = useState(false);
 
   // Lock / Vault Flows
   const [lockTab, setLockTab] = useState<'lock' | 'unlock'>('lock');
-  const [lockAsset, setLockAsset] = useState<RelicAsset>('SOL');
   const [lockAmt, setLockAmt] = useState('0.05');
   const [unlockAmt, setUnlockAmt] = useState('0.05');
   const [lockBusy, setLockBusy] = useState(false);
@@ -236,7 +219,6 @@ export function MobileWalletExperience() {
   const [notifications, setNotifications] = useState<WalletNotification[]>([]);
 
   // Send Screen
-  const [sendAsset, setSendAsset] = useState<RelicAsset>('SOL');
   const [amountInput, setAmountInput] = useState('0.000');
   const [amountPristine, setAmountPristine] = useState(true);
   const [recipientInput, setRecipientInput] = useState('');
@@ -254,7 +236,6 @@ export function MobileWalletExperience() {
   const [crackStage, setCrackStage] = useState<0 | 1 | 2 | 3>(0);
   const [shakingRelic, setShakingRelic] = useState(false);
   const [revealedAmountText, setRevealedAmountText] = useState<string | null>(null);
-  const [revealedAsset, setRevealedAsset] = useState<RelicAsset>('SOL');
   const [claimingRelic, setClaimingRelic] = useState(false);
 
   // Data & Balances
@@ -263,13 +244,9 @@ export function MobileWalletExperience() {
   const [balanceHistory, setBalanceHistory] = useState<BalanceHistoryPoint[]>([]);
 
   const [mainSolLamports, setMainSolLamports] = useState<bigint>(0n);
-  const [mainUsdcUnits, setMainUsdcUnits] = useState<bigint>(0n);
   const [vaultSolLamports, setVaultSolLamports] = useState<bigint>(0n);
-  const [vaultUsdcUnits, setVaultUsdcUnits] = useState<bigint>(0n);
   const [hasLoadedBalances, setHasLoadedBalances] = useState(false);
   const [hasDurableNonce, setHasDurableNonce] = useState(false);
-  const [dbEngine, setDbEngine] = useState<'IndexedDB' | 'Local Cache'>('IndexedDB');
-  const [cloudMode, setCloudMode] = useState<'redis' | 'local-file' | 'ephemeral' | null>(null);
 
   useEffect(() => {
     setMounted(true);
@@ -310,9 +287,7 @@ export function MobileWalletExperience() {
           const cachedBal = getCachedBalances();
           if (cachedBal) {
             setMainSolLamports(cachedBal.mainSolLamports);
-            setMainUsdcUnits(cachedBal.mainUsdcUnits);
             setVaultSolLamports(cachedBal.vaultSolLamports);
-            setVaultUsdcUnits(cachedBal.vaultUsdcUnits);
             setHasLoadedBalances(true);
           }
         }
@@ -320,16 +295,9 @@ export function MobileWalletExperience() {
     };
 
     loadCachedState();
-    hydrateLocalDatabase().then((dbInfo) => {
-      setDbEngine(dbInfo.engine);
+    hydrateLocalDatabase().then(() => {
       loadCachedState();
     });
-
-    if ('serviceWorker' in navigator) {
-      navigator.serviceWorker.getRegistration().then((reg) => {
-        if (reg) setSwStatus('Offline Ready');
-      });
-    }
 
     const onOnline = () => setIsOnline(true);
     const onOffline = () => setIsOnline(false);
@@ -379,16 +347,15 @@ export function MobileWalletExperience() {
 
     void flushRelicOutbox();
     syncIncomingRelicsFromServer(wallet.address).then(
-      ({ inbox: updatedInbox, newlyArrived, storageMode }) => {
+      ({ inbox: updatedInbox, newlyArrived }) => {
         setInbox(updatedInbox);
-        if (storageMode) setCloudMode(storageMode);
         for (const item of newlyArrived) {
-          const amtText = formatAssetDisplay(BigInt(item.payload.relic.amount), item.asset);
+          const amtText = formatAssetDisplay(BigInt(item.payload.relic.amount), 'SOL');
           setNotifications(
             addNotification({
               kind: 'received',
               title: 'New Relic waiting',
-              detail: `${amtText} ${item.asset} ready to open.`,
+              detail: `${amtText} SOL ready to open.`,
             })
           );
         }
@@ -421,10 +388,6 @@ export function MobileWalletExperience() {
           mainBal.solLamports +
           vaultBal.solLamports -
           (prevCached.mainSolLamports + prevCached.vaultSolLamports);
-        const incUsdc =
-          mainBal.usdcBaseUnits +
-          vaultBal.usdcBaseUnits -
-          (prevCached.mainUsdcUnits + prevCached.vaultUsdcUnits);
 
         if (incSol > 10_000n) {
           setNotifications(
@@ -435,28 +398,15 @@ export function MobileWalletExperience() {
             })
           );
         }
-        if (incUsdc > 1_000n) {
-          setNotifications(
-            addNotification({
-              kind: 'received',
-              title: `Received +${formatAssetDisplay(incUsdc, 'USDC')} USDC`,
-              detail: 'USDC arrived on Solana Devnet.',
-            })
-          );
-        }
       }
 
       setMainSolLamports(mainBal.solLamports);
-      setMainUsdcUnits(mainBal.usdcBaseUnits);
       setVaultSolLamports(vaultBal.solLamports);
-      setVaultUsdcUnits(vaultBal.usdcBaseUnits);
       setHasLoadedBalances(true);
 
       saveCachedBalances({
         mainSolLamports: mainBal.solLamports,
-        mainUsdcUnits: mainBal.usdcBaseUnits,
         vaultSolLamports: vaultBal.solLamports,
-        vaultUsdcUnits: vaultBal.usdcBaseUnits,
       });
       setBalanceHistory(getBalanceHistory());
     } catch {
@@ -617,17 +567,11 @@ export function MobileWalletExperience() {
 
   const handleMaxPress = () => {
     setAmountPristine(false);
-    const srcUnits = !isOnline
-      ? sendAsset === 'USDC'
-        ? vaultUsdcUnits
-        : vaultSolLamports
-      : sendAsset === 'USDC'
-        ? mainUsdcUnits
-        : mainSolLamports;
+    const srcUnits = !isOnline ? vaultSolLamports : mainSolLamports;
     if (srcUnits > 0n) {
-      setAmountInput(formatAssetAmount(srcUnits, sendAsset));
+      setAmountInput(formatAssetAmount(srcUnits, 'SOL'));
     } else {
-      setAmountInput(sendAsset === 'USDC' ? '0.00' : '0.000');
+      setAmountInput('0.000');
     }
   };
 
@@ -659,7 +603,7 @@ export function MobileWalletExperience() {
 
     let parsedUnits = 0n;
     try {
-      parsedUnits = parseAssetAmount(amountInput || '0', sendAsset);
+      parsedUnits = parseAssetAmount(amountInput || '0', 'SOL');
     } catch (err) {
       showError(err);
       return;
@@ -669,7 +613,7 @@ export function MobileWalletExperience() {
       return;
     }
 
-    const numAmount = Number(formatAssetAmount(parsedUnits, sendAsset));
+    const numAmount = Number(formatAssetAmount(parsedUnits, 'SOL'));
     const autoOfflineRelic = !isOnline;
 
     if (autoOfflineRelic) {
@@ -681,7 +625,7 @@ export function MobileWalletExperience() {
           mainAddress: wallet.address,
           vaultSecretKeyBase58: wallet.vaultSecretKeyBase58,
           receiver: targetAddr,
-          asset: sendAsset,
+          asset: 'SOL',
           amountBaseUnits: parsedUnits,
           nonce: BigInt(Date.now()),
           expiry,
@@ -697,14 +641,10 @@ export function MobileWalletExperience() {
 
         const curTotSol = Number(mainSolLamports + vaultSolLamports) / 1e9;
         const curValSol = Number(vaultSolLamports) / 1e9;
-        const curTotUsdc = Number(mainUsdcUnits + vaultUsdcUnits) / 1e6;
-        const curValUsdc = Number(vaultUsdcUnits) / 1e6;
         setBalanceHistory(
           recordBalancePoint(
-            sendAsset === 'SOL' ? Math.max(0, curTotSol - numAmount) : curTotSol,
-            sendAsset === 'SOL' ? Math.max(0, curValSol - numAmount) : curValSol,
-            sendAsset === 'USDC' ? Math.max(0, curTotUsdc - numAmount) : curTotUsdc,
-            sendAsset === 'USDC' ? Math.max(0, curValUsdc - numAmount) : curValUsdc
+            Math.max(0, curTotSol - numAmount),
+            Math.max(0, curValSol - numAmount)
           )
         );
 
@@ -712,7 +652,7 @@ export function MobileWalletExperience() {
           addNotification({
             kind: 'sent',
             title: `${saved.relicName} sent`,
-            detail: `${amountInput} ${sendAsset} sent to ${targetLabel}.`,
+            detail: `${amountInput} SOL sent to ${targetLabel}.`,
           })
         );
 
@@ -720,7 +660,7 @@ export function MobileWalletExperience() {
           status: 'success',
           kind: 'relic',
           title: 'Relic Sent',
-          asset: sendAsset,
+          asset: 'SOL',
           relicName: saved.relicName,
           amountText: amountInput,
           amountNum: numAmount,
@@ -739,8 +679,8 @@ export function MobileWalletExperience() {
     setTxModal({
       status: 'pending',
       kind: 'send',
-      title: `Sending ${sendAsset}`,
-      asset: sendAsset,
+      title: 'Sending SOL',
+      asset: 'SOL',
       amountText: amountInput,
       recipientLabel: targetLabel,
       subtitle: 'Confirming on Solana Devnet...',
@@ -749,53 +689,13 @@ export function MobileWalletExperience() {
     try {
       const conn = getSolanaConnection(SOLANA_RPC_URL);
       const destPub = new PublicKey(targetAddr);
-      const tx = new Transaction();
-
-      if (sendAsset === 'SOL') {
-        tx.add(
-          SystemProgram.transfer({
-            fromPubkey: wallet.mainKeypair.publicKey,
-            toPubkey: destPub,
-            lamports: Number(parsedUnits),
-          })
-        );
-      } else {
-        const mint = new PublicKey(USDC_MINT_DEVNET);
-        const srcAta = getAssociatedTokenAddressSync(
-          mint,
-          wallet.mainKeypair.publicKey,
-          false,
-          TOKEN_PROGRAM_ID,
-          ASSOCIATED_TOKEN_PROGRAM_ID
-        );
-        const dstAta = getAssociatedTokenAddressSync(
-          mint,
-          destPub,
-          false,
-          TOKEN_PROGRAM_ID,
-          ASSOCIATED_TOKEN_PROGRAM_ID
-        );
-        tx.add(
-          createAssociatedTokenAccountIdempotentInstruction(
-            wallet.mainKeypair.publicKey,
-            dstAta,
-            destPub,
-            mint,
-            TOKEN_PROGRAM_ID,
-            ASSOCIATED_TOKEN_PROGRAM_ID
-          ),
-          createTransferCheckedInstruction(
-            srcAta,
-            mint,
-            dstAta,
-            wallet.mainKeypair.publicKey,
-            parsedUnits,
-            6,
-            [],
-            TOKEN_PROGRAM_ID
-          )
-        );
-      }
+      const tx = new Transaction().add(
+        SystemProgram.transfer({
+          fromPubkey: wallet.mainKeypair.publicKey,
+          toPubkey: destPub,
+          lamports: Number(parsedUnits),
+        })
+      );
 
       const latest = await conn.getLatestBlockhash('confirmed');
       tx.recentBlockhash = latest.blockhash;
@@ -810,15 +710,15 @@ export function MobileWalletExperience() {
       setNotifications(
         addNotification({
           kind: 'sent',
-          title: `Sent ${amountInput} ${sendAsset}`,
+          title: `Sent ${amountInput} SOL`,
           detail: `To ${targetLabel}`,
         })
       );
       setTxModal({
         status: 'success',
         kind: 'send',
-        title: `${sendAsset} Sent`,
-        asset: sendAsset,
+        title: 'SOL Sent',
+        asset: 'SOL',
         amountText: amountInput,
         recipientLabel: targetLabel,
         subtitle: 'Confirmed on Solana Devnet.',
@@ -839,7 +739,7 @@ export function MobileWalletExperience() {
     const rawAmt = lockTab === 'lock' ? lockAmt : unlockAmt;
     let parsedUnits = 0n;
     try {
-      parsedUnits = parseAssetAmount(rawAmt || '0', lockAsset);
+      parsedUnits = parseAssetAmount(rawAmt || '0', 'SOL');
     } catch (err) {
       showError(err);
       return;
@@ -858,60 +758,20 @@ export function MobileWalletExperience() {
       status: 'pending',
       kind: lockTab,
       title: lockTab === 'lock' ? 'Locking in Offline Vault' : 'Moving to Main Wallet',
-      asset: lockAsset,
+      asset: 'SOL',
       amountText: rawAmt,
       subtitle: 'Confirming on Solana Devnet...',
     });
 
     try {
       const conn = getSolanaConnection(SOLANA_RPC_URL);
-      const tx = new Transaction();
-
-      if (lockAsset === 'SOL') {
-        tx.add(
-          SystemProgram.transfer({
-            fromPubkey: fromKeypair.publicKey,
-            toPubkey,
-            lamports: Number(parsedUnits),
-          })
-        );
-      } else {
-        const mint = new PublicKey(USDC_MINT_DEVNET);
-        const srcAta = getAssociatedTokenAddressSync(
-          mint,
-          fromKeypair.publicKey,
-          false,
-          TOKEN_PROGRAM_ID,
-          ASSOCIATED_TOKEN_PROGRAM_ID
-        );
-        const dstAta = getAssociatedTokenAddressSync(
-          mint,
+      const tx = new Transaction().add(
+        SystemProgram.transfer({
+          fromPubkey: fromKeypair.publicKey,
           toPubkey,
-          false,
-          TOKEN_PROGRAM_ID,
-          ASSOCIATED_TOKEN_PROGRAM_ID
-        );
-        tx.add(
-          createAssociatedTokenAccountIdempotentInstruction(
-            wallet.mainKeypair.publicKey,
-            dstAta,
-            toPubkey,
-            mint,
-            TOKEN_PROGRAM_ID,
-            ASSOCIATED_TOKEN_PROGRAM_ID
-          ),
-          createTransferCheckedInstruction(
-            srcAta,
-            mint,
-            dstAta,
-            fromKeypair.publicKey,
-            parsedUnits,
-            6,
-            [],
-            TOKEN_PROGRAM_ID
-          )
-        );
-      }
+          lamports: Number(parsedUnits),
+        })
+      );
 
       const latest = await conn.getLatestBlockhash('confirmed');
       tx.recentBlockhash = latest.blockhash;
@@ -951,8 +811,8 @@ export function MobileWalletExperience() {
           kind: 'vault',
           title:
             lockTab === 'lock'
-              ? `Locked ${rawAmt} ${lockAsset}`
-              : `Unlocked ${rawAmt} ${lockAsset}`,
+              ? `Locked ${rawAmt} SOL`
+              : `Unlocked ${rawAmt} SOL`,
           detail:
             lockTab === 'lock'
               ? 'Moved into your Solana Offline Vault.'
@@ -964,7 +824,7 @@ export function MobileWalletExperience() {
         status: 'success',
         kind: lockTab,
         title: lockTab === 'lock' ? 'Balance Locked' : 'Moved to Main Wallet',
-        asset: lockAsset,
+        asset: 'SOL',
         amountText: rawAmt,
         subtitle:
           lockTab === 'lock'
@@ -1000,8 +860,7 @@ export function MobileWalletExperience() {
 
     setCrackStage(3);
     const p = entry.payload;
-    const asset: RelicAsset = entry.asset || p.asset || 'SOL';
-    const amtText = formatAssetDisplay(BigInt(p.relic.amount), asset);
+    const amtText = formatAssetDisplay(BigInt(p.relic.amount), 'SOL');
     setClaimingRelic(true);
 
     try {
@@ -1027,12 +886,11 @@ export function MobileWalletExperience() {
       setInbox(updated);
       void markServerRelicClaimed(entry.id, sig);
 
-      setRevealedAsset(asset);
       setRevealedAmountText(amtText);
       setNotifications(
         addNotification({
           kind: 'received',
-          title: `Received +${amtText} ${asset}`,
+          title: `Received +${amtText} SOL`,
           detail: 'Claimed into your Solana wallet.',
         })
       );
@@ -1040,7 +898,7 @@ export function MobileWalletExperience() {
         status: 'success',
         kind: 'claim',
         title: 'Relic Claimed',
-        asset,
+        asset: 'SOL',
         amountText: amtText,
         subtitle: 'Added directly to your balance.',
       });
@@ -1050,28 +908,6 @@ export function MobileWalletExperience() {
       showError(err);
     } finally {
       setClaimingRelic(false);
-    }
-  };
-
-  const handleRequestAirdrop = async () => {
-    if (!wallet || airdropBusy) return;
-    setAirdropBusy(true);
-    try {
-      const conn = getSolanaConnection(SOLANA_RPC_URL);
-      const sig = await conn.requestAirdrop(wallet.mainKeypair.publicKey, LAMPORTS_PER_SOL);
-      await conn.confirmTransaction(sig, 'confirmed');
-      setNotifications(
-        addNotification({
-          kind: 'received',
-          title: 'Received +1.000 SOL',
-          detail: 'Devnet airdrop confirmed.',
-        })
-      );
-      refreshLiveState();
-    } catch (err) {
-      showError(err);
-    } finally {
-      setAirdropBusy(false);
     }
   };
 
@@ -1085,28 +921,12 @@ export function MobileWalletExperience() {
     ? formatAssetDisplay(mainSolLamports + vaultSolLamports, 'SOL')
     : '0.000';
 
-  const mainUsdcText = hasLoadedBalances ? formatAssetDisplay(mainUsdcUnits, 'USDC') : '0.00';
-  const vaultUsdcText = hasLoadedBalances ? formatAssetDisplay(vaultUsdcUnits, 'USDC') : '0.00';
-  const totalUsdcText = hasLoadedBalances
-    ? formatAssetDisplay(mainUsdcUnits + vaultUsdcUnits, 'USDC')
-    : '0.00';
-
-  const activeTotalText = activeAsset === 'USDC' ? totalUsdcText : totalSolText;
-  const activeMainText = activeAsset === 'USDC' ? mainUsdcText : mainSolText;
-  const activeVaultText = activeAsset === 'USDC' ? vaultUsdcText : vaultSolText;
-
   const pendingRelics = inbox.filter((i) => i.status === 'pending');
-  const pendingActiveUnits = pendingRelics
-    .filter((i) => (i.asset || i.payload.asset || 'SOL') === activeAsset)
-    .reduce((acc, i) => acc + BigInt(i.payload.relic.amount), 0n);
-  const pendingActiveText = formatAssetDisplay(pendingActiveUnits, activeAsset);
-
-  const liveTotalNum =
-    activeAsset === 'USDC'
-      ? Number(mainUsdcUnits + vaultUsdcUnits) / 1e6
-      : Number(mainSolLamports + vaultSolLamports) / 1e9;
-  const liveVaultNum =
-    activeAsset === 'USDC' ? Number(vaultUsdcUnits) / 1e6 : Number(vaultSolLamports) / 1e9;
+  const pendingActiveUnits = pendingRelics.reduce(
+    (acc, i) => acc + BigInt(i.payload.relic.amount),
+    0n
+  );
+  const pendingActiveText = formatAssetDisplay(pendingActiveUnits, 'SOL');
 
   const effectiveSeries =
     balanceHistory.length >= 2
@@ -1116,24 +936,16 @@ export function MobileWalletExperience() {
             time: Date.now() - 3600_000,
             totalSol: Number(mainSolLamports + vaultSolLamports) / 1e9,
             vaultSol: Number(vaultSolLamports) / 1e9,
-            totalUsdc: Number(mainUsdcUnits + vaultUsdcUnits) / 1e6,
-            vaultUsdc: Number(vaultUsdcUnits) / 1e6,
           },
           {
             time: Date.now(),
             totalSol: Number(mainSolLamports + vaultSolLamports) / 1e9,
             vaultSol: Number(vaultSolLamports) / 1e9,
-            totalUsdc: Number(mainUsdcUnits + vaultUsdcUnits) / 1e6,
-            vaultUsdc: Number(vaultUsdcUnits) / 1e6,
           },
         ];
 
-  const totalSeries = effectiveSeries.map((p) =>
-    activeAsset === 'USDC' ? p.totalUsdc : p.totalSol
-  );
-  const vaultSeries = effectiveSeries.map((p) =>
-    activeAsset === 'USDC' ? p.vaultUsdc : p.vaultSol
-  );
+  const totalSeries = effectiveSeries.map((p) => p.totalSol);
+  const vaultSeries = effectiveSeries.map((p) => p.vaultSol);
   const homeTotalPath = buildCurvePath(totalSeries, 140, 42, 7);
   const homeVaultPath = buildCurvePath(vaultSeries, 140, 42, 9);
   const analyticsTotalPath = buildCurvePath(totalSeries, 320, 112, 18);
@@ -1164,30 +976,26 @@ export function MobileWalletExperience() {
 
   const combinedHistory = [
     ...inbox.map((entry, idx) => {
-      const a: RelicAsset = entry.asset || entry.payload.asset || 'SOL';
       return {
         kind: 'received' as const,
         id: `in-${idx}`,
-        asset: a,
-        title: entry.status === 'claimed' ? `Received ${a}` : entry.relicName || 'Incoming Relic',
+        title: entry.status === 'claimed' ? 'Received SOL' : entry.relicName || 'Incoming Relic',
         subtitle: entry.status === 'claimed' ? 'Settled' : 'Tap to open Relic',
-        amount: formatAssetDisplay(BigInt(entry.payload.relic.amount), a),
+        amount: formatAssetDisplay(BigInt(entry.payload.relic.amount), 'SOL'),
         time: entry.acceptedAt,
         status: entry.status,
         relicIdx: idx,
       };
     }),
     ...sentList.map((entry, idx) => {
-      const a: RelicAsset = entry.asset || entry.payload.asset || 'SOL';
       return {
         kind: 'sent' as const,
         id: `out-${idx}`,
-        asset: a,
         title: entry.relicName || 'Sent Relic',
         subtitle: entry.receiverUsername
           ? `To @${entry.receiverUsername}`
           : `To ${shortAddr(entry.payload.relic.receiver)}`,
-        amount: formatAssetDisplay(BigInt(entry.payload.relic.amount), a),
+        amount: formatAssetDisplay(BigInt(entry.payload.relic.amount), 'SOL'),
         time: entry.createdAt,
         status: entry.status || 'pending',
       };
@@ -1226,7 +1034,7 @@ export function MobileWalletExperience() {
                 Restricted to mobile devices
               </h1>
               <p className="mt-2 text-[13.5px] leading-relaxed text-[#6b5e54]">
-                The Relic Solana wallet is built exclusively for phones. Open this page on your mobile browser to send SOL and USDC Relics.
+                The Relic Solana wallet is built exclusively for phones. Open this page on your mobile browser to send SOL Relics.
               </p>
 
               <div className="mt-5 flex flex-col gap-2.5 sm:flex-row">
@@ -1307,7 +1115,7 @@ export function MobileWalletExperience() {
                       Choose your username
                     </h2>
                     <p className="mt-1.5 text-[13px] text-[#6b5e54]">
-                      Set a unique handle before continuing so friends can send SOL &amp; USDC Relics to you cleanly.
+                      Set a unique handle before continuing so friends can send SOL Relics to you cleanly.
                     </p>
                   </div>
 
@@ -1394,7 +1202,7 @@ export function MobileWalletExperience() {
                       </div>
                     </header>
 
-                    {/* Frosted Balance Card (SOL + USDC) */}
+                    {/* Frosted Balance Card (SOL) */}
                     <div
                       role="button"
                       tabIndex={0}
@@ -1407,34 +1215,18 @@ export function MobileWalletExperience() {
                       <div className="min-w-0">
                         <div className="flex items-center gap-2">
                           <span className="text-[12px] font-semibold text-[#7c6a5e]">Balance</span>
-                          <div
-                            className="inline-flex rounded-full border border-[#e6ded4] bg-white/80 p-0.5"
-                            onClick={(e) => e.stopPropagation()}
-                          >
-                            {(['SOL', 'USDC'] as RelicAsset[]).map((a) => (
-                              <button
-                                key={a}
-                                id={`btn-home-asset-${a.toLowerCase()}`}
-                                type="button"
-                                onClick={() => setActiveAsset(a)}
-                                className={`rounded-full px-2 py-0.5 text-[10px] font-bold transition ${
-                                  activeAsset === a
-                                    ? 'bg-[#593a29] text-white'
-                                    : 'text-[#7c6a5e]'
-                                }`}
-                              >
-                                {a}
-                              </button>
-                            ))}
-                          </div>
+                          <span className="inline-flex items-center gap-1 rounded-full bg-[#f3ede6] px-2 py-0.5 text-[10px] font-bold text-[#593a29]">
+                            <SolSymbol className="h-2.5 w-2.5" />
+                            <span>SOL</span>
+                          </span>
                         </div>
 
                         <div
                           id="home-total-balance"
                           className="mt-2 flex items-center gap-1.5 text-[2.05rem] font-bold leading-none tracking-[-0.04em] tabular-nums text-[#14100e]"
                         >
-                          <AssetSymbol asset={activeAsset} className="h-6 w-6 shrink-0 text-[#593a29]" />
-                          <span>{activeTotalText}</span>
+                          <SolSymbol className="h-6 w-6 shrink-0 text-[#593a29]" />
+                          <span>{totalSolText}</span>
                         </div>
 
                         <button
@@ -1489,8 +1281,7 @@ export function MobileWalletExperience() {
                         id="btn-home-send"
                         type="button"
                         onClick={() => {
-                          setSendAsset(activeAsset);
-                          setAmountInput(activeAsset === 'USDC' ? '0.00' : '0.000');
+                          setAmountInput('0.000');
                           setAmountPristine(true);
                           setScreen('send');
                         }}
@@ -1504,7 +1295,6 @@ export function MobileWalletExperience() {
                         id="btn-home-lock"
                         type="button"
                         onClick={() => {
-                          setLockAsset(activeAsset);
                           setLockTab('lock');
                           setScreen('lock');
                         }}
@@ -1558,7 +1348,7 @@ export function MobileWalletExperience() {
                       {combinedHistory.length === 0 ? (
                         <div className="rounded-[22px] border border-white/80 bg-white/65 px-4 py-6 text-center backdrop-blur-md">
                           <p className="text-[12.5px] font-medium text-[#6b5e54]">
-                            No activity yet. Tap <span className="font-semibold text-[#14100e]">Lock</span> to add SOL or USDC or{' '}
+                            No activity yet. Tap <span className="font-semibold text-[#14100e]">Lock</span> to add SOL or{' '}
                             <span className="font-semibold text-[#14100e]">Send</span> to transfer.
                           </p>
                         </div>
@@ -1600,7 +1390,7 @@ export function MobileWalletExperience() {
                               <div className="inline-flex items-center gap-1 text-[13px] font-bold tabular-nums text-[#14100e]">
                                 <span>{item.kind === 'received' ? '+' : '-'}</span>
                                 <span>{item.amount}</span>
-                                <AssetSymbol asset={item.asset} className="h-3 w-3 text-[#593a29]" />
+                                <SolSymbol className="h-3 w-3 text-[#593a29]" />
                               </div>
                               <div className="text-[10.5px] font-semibold text-[#7a543e]">
                                 {item.status === 'pending' ? 'Pending' : 'Done'}
@@ -1631,33 +1421,15 @@ export function MobileWalletExperience() {
                       </div>
                     </header>
 
-                    {/* Asset Selector */}
-                    <div className="mt-4 flex justify-center">
-                      <div className="inline-flex rounded-full border border-[#e6ded4] bg-white/80 p-1">
-                        {(['SOL', 'USDC'] as RelicAsset[]).map((a) => (
-                          <button
-                            key={a}
-                            type="button"
-                            onClick={() => setActiveAsset(a)}
-                            className={`rounded-full px-4 py-1 text-[11.5px] font-bold transition ${
-                              activeAsset === a ? ROCK_BTN : 'text-[#6b5e54]'
-                            }`}
-                          >
-                            {a}
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-
-                    <div className="mt-4 text-center">
+                    <div className="mt-5 text-center">
                       <div className="inline-flex items-center justify-center gap-2 text-[2.3rem] font-bold leading-none tracking-[-0.04em] tabular-nums text-[#14100e]">
-                        <AssetSymbol asset={activeAsset} className="h-7 w-7 text-[#593a29]" />
-                        <span>{activeTotalText}</span>
+                        <SolSymbol className="h-7 w-7 text-[#593a29]" />
+                        <span>{totalSolText}</span>
                       </div>
                       <div className="mt-2 flex justify-center">
                         <span className="inline-flex items-center gap-1 rounded-full bg-[#eed8b8] px-3 py-0.5 text-[11px] font-semibold text-[#5c3d2c]">
-                          <AssetSymbol asset={activeAsset} className="h-3 w-3" />
-                          <span>{activeVaultText} locked offline</span>
+                          <SolSymbol className="h-3 w-3" />
+                          <span>{vaultSolText} locked offline</span>
                         </span>
                       </div>
                     </div>
@@ -1695,8 +1467,8 @@ export function MobileWalletExperience() {
                       </svg>
 
                       <span className="absolute right-3 top-1 inline-flex items-center gap-1 rounded-lg bg-[#593a29] px-2.5 py-0.5 font-mono-code text-[10px] font-semibold text-white">
-                        <AssetSymbol asset={activeAsset} className="h-2.5 w-2.5" />
-                        {activeTotalText}
+                        <SolSymbol className="h-2.5 w-2.5" />
+                        {totalSolText}
                       </span>
 
                       <div className="mt-2 grid grid-cols-7 text-center text-[10px] text-[#7c6a5e]">
@@ -1719,8 +1491,7 @@ export function MobileWalletExperience() {
                       <button
                         type="button"
                         onClick={() => {
-                          setSendAsset(activeAsset);
-                          setAmountInput(activeAsset === 'USDC' ? '0.00' : '0.000');
+                          setAmountInput('0.000');
                           setAmountPristine(true);
                           setScreen('send');
                         }}
@@ -1728,23 +1499,22 @@ export function MobileWalletExperience() {
                       >
                         <div className="flex items-center gap-3">
                           <div className="flex h-9 w-9 items-center justify-center rounded-full bg-[#f3ede6] text-[#593a29]">
-                            <AssetSymbol asset={activeAsset} className="h-4.5 w-4.5" />
+                            <SolSymbol className="h-4.5 w-4.5" />
                           </div>
                           <div>
-                            <div className="text-[13.5px] font-semibold">Spendable {activeAsset}</div>
+                            <div className="text-[13.5px] font-semibold">Spendable SOL</div>
                             <div className="text-[11px] text-[#8d7d71]">Ready to send or lock</div>
                           </div>
                         </div>
                         <div className="inline-flex items-center gap-1 text-[14px] font-bold tabular-nums">
-                          <AssetSymbol asset={activeAsset} className="h-3.5 w-3.5 text-[#593a29]" />
-                          <span>{activeMainText}</span>
+                          <SolSymbol className="h-3.5 w-3.5 text-[#593a29]" />
+                          <span>{mainSolText}</span>
                         </div>
                       </button>
 
                       <button
                         type="button"
                         onClick={() => {
-                          setLockAsset(activeAsset);
                           setLockTab('unlock');
                           setScreen('lock');
                         }}
@@ -1760,8 +1530,8 @@ export function MobileWalletExperience() {
                           </div>
                         </div>
                         <div className="inline-flex items-center gap-1 text-[14px] font-bold tabular-nums text-[#593a29]">
-                          <AssetSymbol asset={activeAsset} className="h-3.5 w-3.5" />
-                          <span>{activeVaultText}</span>
+                          <SolSymbol className="h-3.5 w-3.5" />
+                          <span>{vaultSolText}</span>
                         </div>
                       </button>
 
@@ -1781,7 +1551,7 @@ export function MobileWalletExperience() {
                         </div>
                         <div className="inline-flex items-center gap-1 text-[14px] font-bold tabular-nums">
                           <span>+{pendingActiveText}</span>
-                          <AssetSymbol asset={activeAsset} className="h-3.5 w-3.5 text-[#593a29]" />
+                          <SolSymbol className="h-3.5 w-3.5 text-[#593a29]" />
                         </div>
                       </button>
                     </div>
@@ -1807,30 +1577,13 @@ export function MobileWalletExperience() {
                         </div>
                       </header>
 
-                      {/* Frosted Amount Card with SOL / USDC Asset Selector */}
+                      {/* Frosted Amount Card */}
                       <div className="mt-4 rounded-[24px] border border-white/85 bg-white/70 px-5 py-4 backdrop-blur-xl">
                         <div className="mb-2.5 flex items-center justify-between">
-                          <div className="inline-flex rounded-full border border-[#e6ded4] bg-white/85 p-0.5">
-                            {(['SOL', 'USDC'] as RelicAsset[]).map((a) => (
-                              <button
-                                key={a}
-                                id={`btn-send-asset-${a.toLowerCase()}`}
-                                type="button"
-                                onClick={() => {
-                                  setSendAsset(a);
-                                  if (amountPristine) {
-                                    setAmountInput(a === 'USDC' ? '0.00' : '0.000');
-                                  }
-                                }}
-                                className={`inline-flex items-center gap-1 rounded-full px-3 py-1 text-[11px] font-bold transition ${
-                                  sendAsset === a ? ROCK_BTN : 'text-[#6b5e54]'
-                                }`}
-                              >
-                                <AssetSymbol asset={a} className="h-3 w-3" />
-                                <span>{a}</span>
-                              </button>
-                            ))}
-                          </div>
+                          <span className="inline-flex items-center gap-1.5 rounded-full bg-[#f3ede6] px-3 py-1 text-[11px] font-bold text-[#593a29]">
+                            <SolSymbol className="h-3 w-3" />
+                            <span>SOL</span>
+                          </span>
                           <button
                             type="button"
                             onClick={handleMaxPress}
@@ -1841,7 +1594,7 @@ export function MobileWalletExperience() {
                         </div>
 
                         <div className="flex items-center gap-2">
-                          <AssetSymbol asset={sendAsset} className="h-6 w-6 text-[#593a29]" />
+                          <SolSymbol className="h-6 w-6 text-[#593a29]" />
                           <span
                             id="keypad-amount-display"
                             className="text-[2.1rem] font-bold leading-none tracking-[-0.04em] tabular-nums text-[#14100e]"
@@ -1892,16 +1645,8 @@ export function MobileWalletExperience() {
                           )}
                           <span className="inline-flex items-center gap-1 font-semibold tabular-nums text-[#593a29]">
                             <span>Available:</span>
-                            <AssetSymbol asset={sendAsset} className="h-3 w-3" />
-                            <span>
-                              {!isOnline
-                                ? sendAsset === 'USDC'
-                                  ? vaultUsdcText
-                                  : vaultSolText
-                                : sendAsset === 'USDC'
-                                  ? mainUsdcText
-                                  : mainSolText}
-                            </span>
+                            <SolSymbol className="h-3 w-3" />
+                            <span>{!isOnline ? vaultSolText : mainSolText}</span>
                           </span>
                         </div>
                       </div>
@@ -1982,35 +1727,13 @@ export function MobileWalletExperience() {
                         </div>
                       </header>
 
-                      {/* SOL / USDC Asset Switcher */}
-                      <div className="mt-4 flex justify-center">
-                        <div className="inline-flex rounded-full border border-[#e6ded4] bg-white/80 p-1">
-                          {(['SOL', 'USDC'] as RelicAsset[]).map((a) => (
-                            <button
-                              key={a}
-                              type="button"
-                              onClick={() => {
-                                setLockAsset(a);
-                                setLockAmt(a === 'USDC' ? '5' : '0.05');
-                                setUnlockAmt(a === 'USDC' ? '5' : '0.05');
-                              }}
-                              className={`rounded-full px-4 py-1 text-[11.5px] font-bold transition ${
-                                lockAsset === a ? ROCK_BTN : 'text-[#6b5e54]'
-                              }`}
-                            >
-                              {a}
-                            </button>
-                          ))}
-                        </div>
-                      </div>
-
-                      <div className="mt-4 rounded-[26px] border border-white/85 bg-white/75 p-4 backdrop-blur-xl">
+                      <div className="mt-5 rounded-[26px] border border-white/85 bg-white/75 p-4 backdrop-blur-xl">
                         <div className="flex items-center justify-between gap-2">
                           <div className="flex-1 rounded-[18px] bg-[#faf8f5] p-3 text-center">
                             <div className="text-[10.5px] font-medium text-[#7c6a5e]">Main Wallet</div>
                             <div className="mt-1 inline-flex items-center justify-center gap-1 text-[15px] font-bold tabular-nums text-[#14100e]">
-                              <AssetSymbol asset={lockAsset} className="h-3.5 w-3.5 text-[#593a29]" />
-                              <span>{lockAsset === 'USDC' ? mainUsdcText : mainSolText}</span>
+                              <SolSymbol className="h-3.5 w-3.5 text-[#593a29]" />
+                              <span>{mainSolText}</span>
                             </div>
                           </div>
 
@@ -2035,8 +1758,8 @@ export function MobileWalletExperience() {
                           <div className="flex-1 rounded-[18px] border border-[#dfd2c3] bg-gradient-to-b from-[#f8f3ec] to-[#efe5d8] p-3 text-center">
                             <div className="text-[10.5px] font-medium text-[#6b5e54]">Offline Vault</div>
                             <div className="mt-1 inline-flex items-center justify-center gap-1 text-[15px] font-bold tabular-nums text-[#472d1f]">
-                              <AssetSymbol asset={lockAsset} className="h-3.5 w-3.5" />
-                              <span>{lockAsset === 'USDC' ? vaultUsdcText : vaultSolText}</span>
+                              <SolSymbol className="h-3.5 w-3.5" />
+                              <span>{vaultSolText}</span>
                             </div>
                           </div>
                         </div>
@@ -2069,9 +1792,9 @@ export function MobileWalletExperience() {
                         <form onSubmit={handleLockOrUnlockSubmit} className="mt-4 space-y-3">
                           <div className="rounded-[24px] border border-white/85 bg-white/75 p-4 backdrop-blur-xl">
                             <label className="block text-[11.5px] font-semibold text-[#6b5e54]">
-                              Amount to Lock ({lockAsset})
+                              Amount to Lock (SOL)
                               <div className="mt-2 flex items-center gap-2 rounded-[14px] border border-[#e6ded4] bg-white px-3 py-2.5">
-                                <AssetSymbol asset={lockAsset} className="h-4.5 w-4.5 text-[#593a29]" />
+                                <SolSymbol className="h-4.5 w-4.5 text-[#593a29]" />
                                 <input
                                   id="input-lock-amount"
                                   type="number"
@@ -2084,11 +1807,11 @@ export function MobileWalletExperience() {
                                 <button
                                   type="button"
                                   onClick={() => {
-                                    if (lockAsset === 'USDC') {
-                                      setLockAmt(mainUsdcUnits > 0n ? formatAssetAmount(mainUsdcUnits, 'USDC') : '5');
-                                    } else {
-                                      setLockAmt(mainSolLamports > 5_000_000n ? formatAssetAmount(mainSolLamports - 5_000_000n, 'SOL') : '0.05');
-                                    }
+                                    setLockAmt(
+                                      mainSolLamports > 5_000_000n
+                                        ? formatAssetAmount(mainSolLamports - 5_000_000n, 'SOL')
+                                        : '0.05'
+                                    );
                                   }}
                                   className="rounded-lg bg-[#f3ede6] px-2.5 py-1 text-[11px] font-semibold text-[#593a29]"
                                 >
@@ -2098,7 +1821,7 @@ export function MobileWalletExperience() {
                             </label>
                             <p className="mt-2.5 text-[11.5px] text-[#7c6a5e]">
                               {hasDurableNonce
-                                ? 'Vault durable nonce active for offline SOL & USDC Relics.'
+                                ? 'Vault durable nonce active for offline SOL Relics.'
                                 : 'Auto-provisions a Solana durable nonce account on first lock.'}
                             </p>
                           </div>
@@ -2109,16 +1832,16 @@ export function MobileWalletExperience() {
                             disabled={lockBusy || !isOnline}
                             className={`w-full rounded-[18px] py-3.5 text-[14px] font-semibold disabled:opacity-45 ${ROCK_BTN}`}
                           >
-                            {lockBusy ? 'Locking...' : `Lock ${lockAsset} for Offline`}
+                            {lockBusy ? 'Locking...' : 'Lock SOL for Offline'}
                           </button>
                         </form>
                       ) : (
                         <form id="form-unlock-eth" onSubmit={handleLockOrUnlockSubmit} className="mt-4 space-y-3">
                           <div className="rounded-[24px] border border-white/85 bg-white/75 p-4 backdrop-blur-xl">
                             <label className="block text-[11.5px] font-semibold text-[#6b5e54]">
-                              Amount to Return ({lockAsset})
+                              Amount to Return (SOL)
                               <div className="mt-2 flex items-center gap-2 rounded-[14px] border border-[#e6ded4] bg-white px-3 py-2.5">
-                                <AssetSymbol asset={lockAsset} className="h-4.5 w-4.5 text-[#593a29]" />
+                                <SolSymbol className="h-4.5 w-4.5 text-[#593a29]" />
                                 <input
                                   type="number"
                                   step="any"
@@ -2137,7 +1860,7 @@ export function MobileWalletExperience() {
                             disabled={lockBusy || !isOnline}
                             className={`w-full rounded-[18px] py-3.5 text-[14px] font-semibold disabled:opacity-45 ${ROCK_BTN}`}
                           >
-                            {lockBusy ? 'Moving...' : `Move ${lockAsset} to Main Wallet`}
+                            {lockBusy ? 'Moving...' : 'Move SOL to Main Wallet'}
                           </button>
                         </form>
                       )}
@@ -2173,11 +1896,11 @@ export function MobileWalletExperience() {
                         <div className="flex items-center justify-between border-b border-[#ede5dc] bg-gradient-to-r from-[#f7efe6] via-[#fbf7f2] to-[#eef2f5] px-5 py-4">
                           <div className="flex items-center gap-2.5">
                             <div className="flex h-9 w-9 items-center justify-center rounded-[12px] border border-white/90 bg-white/85 p-2 text-[#593a29]">
-                              <AssetSymbol asset="SOL" className="h-full w-full" />
+                              <SolSymbol className="h-full w-full" />
                             </div>
                             <div>
                               <div className="text-[13px] font-bold text-[#14100e]">@{username}</div>
-                              <div className="text-[11px] text-[#7c6a5e]">Solana Devnet · SOL &amp; USDC</div>
+                              <div className="text-[11px] text-[#7c6a5e]">Solana Devnet · SOL</div>
                             </div>
                           </div>
                           <span className="rounded-full bg-[#eed8b8] px-2.5 py-0.5 text-[10px] font-semibold text-[#5c3d2c]">
@@ -2187,7 +1910,7 @@ export function MobileWalletExperience() {
 
                         <div className="p-5 text-center">
                           <p className="text-[12px] text-[#6b5e54]">
-                            Share your username or Solana address to receive SOL and USDC Relics or transfers.
+                            Share your username or Solana address to receive SOL Relics or transfers.
                           </p>
 
                           <div
@@ -2225,7 +1948,7 @@ export function MobileWalletExperience() {
                     </div>
 
                     <div className="pt-3 text-center text-[11px] text-[#7c6a5e]">
-                      Supports SOL and USDC on Solana Devnet
+                      Supports SOL on Solana Devnet
                     </div>
                   </div>
                 )}
@@ -2275,10 +1998,10 @@ export function MobileWalletExperience() {
                               amount={Number(
                                 formatAssetAmount(
                                   BigInt(inbox[activeRelicIndex].payload.relic.amount),
-                                  inbox[activeRelicIndex].asset || inbox[activeRelicIndex].payload.asset || 'SOL'
+                                  'SOL'
                                 )
                               )}
-                              asset={inbox[activeRelicIndex].asset || inbox[activeRelicIndex].payload.asset || 'SOL'}
+                              asset="SOL"
                               crackStage={crackStage}
                               shaking={shakingRelic}
                               size="lg"
@@ -2307,9 +2030,9 @@ export function MobileWalletExperience() {
                                 id="relic-revealed-amount"
                                 className="mt-1 inline-flex items-center gap-1.5 text-[2.2rem] font-bold tabular-nums text-[#14100e]"
                               >
-                                <AssetSymbol asset={revealedAsset} className="h-6 w-6 text-[#593a29]" />
+                                <SolSymbol className="h-6 w-6 text-[#593a29]" />
                                 <span>{revealedAmountText}</span>
-                                <span className="text-[1rem] font-semibold text-[#7c6a5e]">{revealedAsset}</span>
+                                <span className="text-[1rem] font-semibold text-[#7c6a5e]">SOL</span>
                               </div>
                             </div>
                           ) : (
@@ -2336,7 +2059,7 @@ export function MobileWalletExperience() {
                           </div>
                           <h3 className="text-[15px] font-bold text-[#14100e]">No pending Relics</h3>
                           <p className="mt-1.5 text-[12.5px] text-[#7c6a5e]">
-                            When someone sends a SOL or USDC Relic to @{username}, it appears here ready to crack open.
+                            When someone sends a SOL Relic to @{username}, it appears here ready to crack open.
                           </p>
                         </div>
                       ) : (
@@ -2346,8 +2069,7 @@ export function MobileWalletExperience() {
                           </p>
                           {inbox.map((entry, idx) => {
                             if (entry.status !== 'pending') return null;
-                            const asset: RelicAsset = entry.asset || entry.payload.asset || 'SOL';
-                            const amtNum = Number(formatAssetAmount(BigInt(entry.payload.relic.amount), asset));
+                            const amtNum = Number(formatAssetAmount(BigInt(entry.payload.relic.amount), 'SOL'));
                             return (
                               <button
                                 key={entry.id || idx}
@@ -2360,7 +2082,7 @@ export function MobileWalletExperience() {
                                 className="flex w-full items-center justify-between rounded-[22px] border border-white/85 bg-white/80 px-4 py-3 text-left backdrop-blur-md transition active:scale-[0.99]"
                               >
                                 <div className="flex items-center gap-3">
-                                  <ObsidianRelicStone amount={amtNum} asset={asset} size="sm" />
+                                  <ObsidianRelicStone amount={amtNum} asset="SOL" size="sm" />
                                   <div>
                                     <div className="text-[14px] font-bold text-[#14100e]">
                                       {entry.relicName}
@@ -2424,7 +2146,7 @@ export function MobileWalletExperience() {
                               No activity alerts yet
                             </p>
                             <p className="mt-1 text-[11.5px] text-[#7c6a5e]">
-                              Alerts for received SOL, USDC, Relics, and Vault moves appear here.
+                              Alerts for received SOL, Relics, and Vault moves appear here.
                             </p>
                           </div>
                         ) : (
@@ -2495,9 +2217,7 @@ export function MobileWalletExperience() {
                                   ? 'Private Key'
                                   : settingsTab === 'password'
                                     ? 'Change Password'
-                                    : settingsTab === 'network'
-                                      ? 'Network & Safety'
-                                      : 'Switch Wallet'}
+                                    : 'Switch Wallet'}
                           </h3>
                         </div>
 
@@ -2615,28 +2335,6 @@ export function MobileWalletExperience() {
                                 </div>
                                 <div className="text-[11px] text-[#7c6a5e]">
                                   Update your 8-character unlock password
-                                </div>
-                              </div>
-                            </div>
-                            <ChevronRight className="h-4 w-4 text-[#9a887a]" />
-                          </button>
-
-                          <button
-                            id="btn-settings-network"
-                            type="button"
-                            onClick={() => setSettingsTab('network')}
-                            className="flex w-full items-center justify-between rounded-[16px] border border-[#f0e9df] bg-[#faf8f5] px-3.5 py-3 text-left"
-                          >
-                            <div className="flex items-center gap-3">
-                              <div className="flex h-9 w-9 items-center justify-center rounded-[12px] border border-[#e6ded4] bg-white">
-                                <RelicNetworkStoneIcon className="h-4.5 w-4.5" />
-                              </div>
-                              <div>
-                                <div className="text-[13px] font-semibold text-[#14100e]">
-                                  Network &amp; Safety
-                                </div>
-                                <div className="text-[11px] text-[#7c6a5e]">
-                                  Solana Devnet · SOL &amp; USDC
                                 </div>
                               </div>
                             </div>
@@ -2850,56 +2548,6 @@ export function MobileWalletExperience() {
                             className={`w-full rounded-[14px] py-2.5 text-[13px] font-semibold ${ROCK_BTN}`}
                           >
                             Save New Password
-                          </button>
-                        </div>
-                      )}
-
-                      {settingsTab === 'network' && (
-                        <div className="mt-4 space-y-2.5">
-                          <div className="flex items-center justify-between rounded-[14px] bg-[#faf8f5] px-3.5 py-2.5 text-[12.5px]">
-                            <span className="text-[#7c6a5e]">Network</span>
-                            <span className="font-semibold text-[#14100e]">
-                              Solana ({SOLANA_CLUSTER})
-                            </span>
-                          </div>
-                          <div className="flex items-center justify-between rounded-[14px] bg-[#faf8f5] px-3.5 py-2.5 text-[12.5px]">
-                            <span className="text-[#7c6a5e]">Supported Coins</span>
-                            <span className="font-semibold text-[#593a29]">SOL &amp; USDC</span>
-                          </div>
-                          <div className="flex items-center justify-between rounded-[14px] bg-[#faf8f5] px-3.5 py-2.5 text-[12.5px]">
-                            <span className="text-[#7c6a5e]">Local Database</span>
-                            <span className="font-semibold text-[#593a29]">{dbEngine}</span>
-                          </div>
-                          <div className="flex items-center justify-between rounded-[14px] bg-[#faf8f5] px-3.5 py-2.5 text-[12.5px]">
-                            <span className="text-[#7c6a5e]">Cloud Directory</span>
-                            <span className="font-semibold text-[#593a29]">
-                              {cloudMode === 'redis'
-                                ? 'Cloud Persistent'
-                                : cloudMode === 'local-file'
-                                  ? 'Local Disk'
-                                  : cloudMode === 'ephemeral'
-                                    ? 'Session Memory'
-                                    : 'Checking...'}
-                            </span>
-                          </div>
-                          <div className="flex items-center justify-between rounded-[14px] bg-[#faf8f5] px-3.5 py-2.5 text-[12.5px]">
-                            <span className="text-[#7c6a5e]">Offline Support</span>
-                            <span className="font-semibold text-[#593a29]">{swStatus}</span>
-                          </div>
-                          <div className="rounded-[14px] bg-[#faf8f5] px-3.5 py-2.5 text-[12px]">
-                            <div className="text-[#7c6a5e]">Offline Vault Address</div>
-                            <div className="mt-0.5 break-all font-mono-code text-[11px] text-[#14100e]">
-                              {wallet.vaultAddress}
-                            </div>
-                          </div>
-                          <button
-                            id="btn-request-devnet-sol"
-                            type="button"
-                            disabled={airdropBusy || !isOnline}
-                            onClick={handleRequestAirdrop}
-                            className={`w-full rounded-[14px] py-2.5 text-[12.5px] font-semibold disabled:opacity-45 ${ROCK_BTN}`}
-                          >
-                            {airdropBusy ? 'Requesting SOL...' : 'Request 1 Devnet SOL'}
                           </button>
                         </div>
                       )}

@@ -15,14 +15,14 @@ const sender = deriveWalletsFromMnemonic(
 );
 const receiver = Keypair.generate();
 
-test('Solana USDC & SOL Relic JSON encode -> decode -> Ed25519 verify + replay block', async () => {
+test('Solana SOL Relic JSON encode -> decode -> Ed25519 verify + replay block', async () => {
   const now = 1_800_000_000;
   const payload = await signRelicOffline({
     mainAddress: sender.address,
     vaultSecretKeyBase58: sender.vaultSecretKeyBase58,
     receiver: receiver.publicKey.toBase58(),
-    asset: 'USDC',
-    amountBaseUnits: parseAssetAmount('10.25', 'USDC'),
+    asset: 'SOL',
+    amountBaseUnits: parseAssetAmount('0.25', 'SOL'),
     nonce: 77n,
     expiry: BigInt(now + 600),
   });
@@ -39,7 +39,7 @@ test('Solana USDC & SOL Relic JSON encode -> decode -> Ed25519 verify + replay b
 
   assert.equal(res.valid, true);
   assert.equal(res.fingerprint, payload.fingerprint);
-  assert.equal(BigInt(decoded.relic.amount), parseAssetAmount('10.25', 'USDC'));
+  assert.equal(BigInt(decoded.relic.amount), parseAssetAmount('0.25', 'SOL'));
 
   const replay = await verifyRelicOffline(decoded, {
     expectedReceiver: receiver.publicKey.toBase58(),

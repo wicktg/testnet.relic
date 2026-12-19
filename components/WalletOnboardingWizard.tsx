@@ -313,7 +313,7 @@ export function WalletOnboardingWizard({ onWalletReady, onError }: WalletOnboard
           )}
         </div>
 
-        <p className="text-center text-[11.5px] text-[#7c6a5e]">Solana Devnet · SOL &amp; USDC</p>
+        <p className="text-center text-[11.5px] text-[#7c6a5e]">Solana Devnet · SOL Only</p>
       </div>
     );
   }

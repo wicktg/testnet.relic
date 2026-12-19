@@ -3,13 +3,6 @@ import { wordlist } from '@scure/bip39/wordlists/english.js';
 import { hmac } from '@noble/hashes/hmac.js';
 import { sha256, sha512 } from '@noble/hashes/sha2.js';
 import {
-  ASSOCIATED_TOKEN_PROGRAM_ID,
-  TOKEN_PROGRAM_ID,
-  createAssociatedTokenAccountIdempotentInstruction,
-  createTransferCheckedInstruction,
-  getAssociatedTokenAddressSync,
-} from '@solana/spl-token';
-import {
   Connection,
   Keypair,
   LAMPORTS_PER_SOL,
@@ -26,14 +19,12 @@ export const SOLANA_CLUSTER = 'devnet';
 export const SOLANA_RPC_URL = 'https://api.devnet.solana.com';
 export const SOLANA_EXPLORER_URL = 'https://explorer.solana.com';
 export const SOLANA_FAUCET_URL = 'https://faucet.solana.com';
-export const USDC_FAUCET_URL = 'https://faucet.circle.com';
-export const USDC_MINT_DEVNET = '4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU';
 
 export const PROTOCOL_NAME = 'Relic';
 export const PROTOCOL_VERSION = '2';
 export const PROTOCOL_NETWORK = 'solana-devnet';
 
-export const SUPPORTED_ASSETS = ['SOL', 'USDC'];
+export const SUPPORTED_ASSETS = ['SOL'];
 
 export const ASSET_META = {
   SOL: {
@@ -41,12 +32,6 @@ export const ASSET_META = {
     name: 'Solana',
     decimals: 9,
     mint: null,
-  },
-  USDC: {
-    symbol: 'USDC',
-    name: 'USD Coin',
-    decimals: 6,
-    mint: USDC_MINT_DEVNET,
   },
 };
 
@@ -252,18 +237,21 @@ export function nonceKey(vaultAddress, nonce) {
 }
 
 /**
- * Builds an offline-signed Solana Durable Nonce transaction (Vault -> Receiver) for SOL or USDC.
+ * Builds an offline-signed Solana Durable Nonce transaction (Vault -> Receiver) for SOL.
  * Because feePayer = Vault and nonceAuthority = Vault, the receiver can broadcast it directly to RPC
  * without needing the sender online and without paying SOL gas themselves.
  */
 export function buildSignedDurableRelicTx({
   vaultKeypair,
   receiverAddress,
-  asset,
+  asset = 'SOL',
   amountBaseUnits,
   nonceAccountAddress,
   durableNonceValue,
 }) {
+  if (asset !== 'SOL') {
+    throw new Error(`Unsupported Relic asset: ${asset}`);
+  }
   const vaultPubkey = vaultKeypair.publicKey;
   const receiverPubkey = new PublicKey(receiverAddress);
   const noncePubkey = new PublicKey(nonceAccountAddress);
@@ -280,60 +268,20 @@ export function buildSignedDurableRelicTx({
     },
   });
 
-  if (asset === 'SOL') {
-    tx.add(
-      SystemProgram.transfer({
-        fromPubkey: vaultPubkey,
-        toPubkey: receiverPubkey,
-        lamports: Number(amountBig),
-      })
-    );
-  } else if (asset === 'USDC') {
-    const mintPubkey = new PublicKey(USDC_MINT_DEVNET);
-    const sourceAta = getAssociatedTokenAddressSync(
-      mintPubkey,
-      vaultPubkey,
-      false,
-      TOKEN_PROGRAM_ID,
-      ASSOCIATED_TOKEN_PROGRAM_ID
-    );
-    const destAta = getAssociatedTokenAddressSync(
-      mintPubkey,
-      receiverPubkey,
-      false,
-      TOKEN_PROGRAM_ID,
-      ASSOCIATED_TOKEN_PROGRAM_ID
-    );
-    tx.add(
-      createAssociatedTokenAccountIdempotentInstruction(
-        vaultPubkey,
-        destAta,
-        receiverPubkey,
-        mintPubkey,
-        TOKEN_PROGRAM_ID,
-        ASSOCIATED_TOKEN_PROGRAM_ID
-      ),
-      createTransferCheckedInstruction(
-        sourceAta,
-        mintPubkey,
-        destAta,
-        vaultPubkey,
-        amountBig,
-        6,
-        [],
-        TOKEN_PROGRAM_ID
-      )
-    );
-  } else {
-    throw new Error(`Unsupported Relic asset: ${asset}`);
-  }
+  tx.add(
+    SystemProgram.transfer({
+      fromPubkey: vaultPubkey,
+      toPubkey: receiverPubkey,
+      lamports: Number(amountBig),
+    })
+  );
 
   tx.sign(vaultKeypair);
   return Buffer.from(tx.serialize()).toString('base64');
 }
 
 /**
- * Signs a Solana offline Relic (SOL or USDC) using Ed25519 (plus optional Durable Nonce tx if cached).
+ * Signs a Solana offline SOL Relic using Ed25519 (plus optional Durable Nonce tx if cached).
  */
 export async function signRelicOffline({
   mainAddress,
@@ -499,24 +447,8 @@ export function getSolanaConnection(rpcUrl = SOLANA_RPC_URL) {
 export async function fetchSolanaWalletBalances(connection, ownerAddress) {
   const owner = new PublicKey(ownerAddress);
   const solLamports = await connection.getBalance(owner);
-  let usdcBaseUnits = 0n;
-  try {
-    const mint = new PublicKey(USDC_MINT_DEVNET);
-    const ata = getAssociatedTokenAddressSync(
-      mint,
-      owner,
-      false,
-      TOKEN_PROGRAM_ID,
-      ASSOCIATED_TOKEN_PROGRAM_ID
-    );
-    const tokenBal = await connection.getTokenAccountBalance(ata);
-    usdcBaseUnits = BigInt(tokenBal?.value?.amount || '0');
-  } catch {
-    usdcBaseUnits = 0n;
-  }
   return {
     solLamports: BigInt(solLamports),
-    usdcBaseUnits,
   };
 }
 

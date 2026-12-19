@@ -370,7 +370,7 @@ export async function saveRelayedRelic(
     return { ok: false, status: 400, error: 'Invalid Solana sender or receiver address.' };
   }
 
-  const asset: RelicAsset = body.asset === 'USDC' ? 'USDC' : 'SOL';
+  const asset: RelicAsset = 'SOL';
   const num = typeof body.relicNumber === 'number' ? body.relicNumber : Date.now() % 9000;
   const entry: RelayedRelic = {
     id: body.id,

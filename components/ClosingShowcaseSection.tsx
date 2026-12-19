@@ -1,6 +1,6 @@
 import Link from 'next/link';
 import { ArrowRight, Smartphone } from 'lucide-react';
-import { SolSymbol, UsdcSymbol } from './RelicBrandIcons';
+import { SolSymbol } from './RelicBrandIcons';
 
 export function ClosingShowcaseSection() {
   return (
@@ -21,7 +21,7 @@ export function ClosingShowcaseSection() {
           </h2>
 
           <p className="mx-auto mt-4 max-w-[430px] text-[14px] leading-relaxed text-white/85">
-            Open your mobile wallet and move SOL or USDC anywhere, with or without internet.
+            Open your mobile wallet and move SOL anywhere, with or without internet.
           </p>
 
           <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
@@ -99,20 +99,23 @@ export function ClosingShowcaseSection() {
                 Receiver
               </div>
               <div className="mt-1 text-[15px] font-semibold">Crack &amp; Claim</div>
-              <div className="mt-5 text-[11px] text-white/75">USDC Relic</div>
+              <div className="mt-5 text-[11px] text-white/75">SOL Relic</div>
               <div className="mt-0.5 inline-flex items-center gap-1 font-mono-code text-[17px] font-semibold tabular-nums">
-                <UsdcSymbol className="h-4 w-4 text-[#f5e7d8]" />
-                <span>25.00</span>
+                <SolSymbol className="h-4 w-4 text-[#f5e7d8]" />
+                <span>0.250</span>
               </div>
             </div>
 
             {/* Card 5 */}
             <div className="hidden rounded-[18px] border border-white/50 bg-white/88 p-4 text-left text-[#1c1714] shadow-xl backdrop-blur-md lg:block lg:[transform:rotateY(-20deg)_translateY(14px)]">
               <div className="text-[10px] font-semibold uppercase tracking-wider text-[#7c6a5e]">
-                Assets
+                Asset
               </div>
-              <div className="mt-2 text-[17px] font-semibold text-[#1c1714]">SOL &amp; USDC</div>
-              <div className="mt-1 text-[11px] text-[#6b5e54]">Only coins supported</div>
+              <div className="mt-2 inline-flex items-center gap-1.5 text-[17px] font-semibold text-[#1c1714]">
+                <SolSymbol className="h-4 w-4 text-[#593a29]" />
+                <span>SOL Only</span>
+              </div>
+              <div className="mt-1 text-[11px] text-[#6b5e54]">Pure Solana native</div>
             </div>
           </div>
         </div>

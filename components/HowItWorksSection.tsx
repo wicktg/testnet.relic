@@ -6,7 +6,6 @@ import {
   RelicLockIcon,
   RelicSendIcon,
   SolSymbol,
-  UsdcSymbol,
   UsernameVerifiedTick,
 } from './RelicBrandIcons';
 
@@ -23,8 +22,7 @@ export function HowItWorksSection() {
           Offline{' '}
           <span className="inline-flex items-center gap-1.5 rounded-lg bg-[#7a543e]/12 px-2.5 py-0.5 text-[#7a543e]">
             <SolSymbol className="h-6 w-6 text-[#593a29]" />
-            <span>&amp;</span>
-            <UsdcSymbol className="h-6 w-6 text-[#593a29]" />
+            <span>SOL</span>
           </span>{' '}
           backed by your Solana vault.
         </h2>
@@ -55,10 +53,10 @@ export function HowItWorksSection() {
             </div>
 
             <h3 className="mt-4 text-[1.65rem] font-semibold leading-[1.15] tracking-[-0.03em] text-[#1c1714]">
-              Lock SOL or USDC once for offline use
+              Lock SOL once for offline use
             </h3>
             <p className="mt-2.5 text-[14px] leading-relaxed text-[#52463e]">
-              Move Solana or USDC into your dedicated Offline Vault with an initialized durable nonce account so offline Relics never expire early.
+              Move SOL into your dedicated Offline Vault with an initialized durable nonce account so offline Relics never expire early.
             </p>
           </div>
 
@@ -66,9 +64,6 @@ export function HowItWorksSection() {
             <div className="inline-flex items-center gap-3 rounded-[18px] border border-[#e6ded4] bg-white/90 px-4 py-2.5 backdrop-blur-md">
               <span className="flex h-7 w-7 items-center justify-center rounded-full bg-[#f3ede6] text-[#593a29]">
                 <SolSymbol className="h-4 w-4" />
-              </span>
-              <span className="flex h-7 w-7 items-center justify-center rounded-full bg-[#f3ede6] text-[#593a29]">
-                <UsdcSymbol className="h-4 w-4" />
               </span>
               <svg className="h-4 w-10" viewBox="0 0 40 16" fill="none" aria-hidden="true">
                 <path d="M2 8H33" stroke="#7a543e" strokeWidth="1.8" strokeDasharray="3 3" />
@@ -105,7 +100,7 @@ export function HowItWorksSection() {
             </div>
 
             <h3 className="mt-4 text-[1.55rem] font-semibold leading-[1.15] tracking-[-0.03em] text-white">
-              Send SOL or USDC offline
+              Send SOL offline
             </h3>
           </div>
 
@@ -118,8 +113,8 @@ export function HowItWorksSection() {
             </div>
 
             <div className="inline-flex items-center gap-1.5 text-[22px] font-bold leading-none tabular-nums text-white">
-              <UsdcSymbol className="h-5 w-5 text-[#e8d5c2]" />
-              <span>25.00</span>
+              <SolSymbol className="h-5 w-5 text-[#e8d5c2]" />
+              <span>0.250</span>
             </div>
           </div>
         </article>
@@ -151,7 +146,7 @@ export function HowItWorksSection() {
                 Tap three times to shatter &amp; settle on Solana
               </h3>
               <p className="mt-2.5 max-w-[480px] text-[14px] leading-relaxed text-[#52463e]">
-                When the recipient comes online, pending SOL and USDC Relics sync automatically. Three taps crack the obsidian stone and broadcast directly to Solana.
+                When the recipient comes online, pending SOL Relics sync automatically. Three taps crack the obsidian stone and broadcast directly to Solana.
               </p>
             </div>
 
@@ -161,11 +156,11 @@ export function HowItWorksSection() {
                 <span className="mt-2 text-[11px] font-semibold text-[#593a29]">Tap 1 · Fracture</span>
               </div>
               <div className="flex flex-col items-center rounded-[18px] border border-[#ece4da] bg-[#faf8f5] px-2 py-4 text-center">
-                <ObsidianRelicStone amount={50} asset="USDC" crackStage={2} size="sm" />
+                <ObsidianRelicStone amount={0.5} asset="SOL" crackStage={2} size="sm" />
                 <span className="mt-2 text-[11px] font-semibold text-[#593a29]">Tap 2 · Split</span>
               </div>
               <div className="flex flex-col items-center rounded-[18px] border border-[#d8c4b0] bg-gradient-to-b from-[#fffbf5] to-[#f4e8d8] px-2 py-4 text-center">
-                <ObsidianRelicStone amount={250} asset="USDC" crackStage={3} size="sm" />
+                <ObsidianRelicStone amount={2.5} asset="SOL" crackStage={3} size="sm" />
                 <span className="mt-2 inline-flex items-center gap-1 text-[11px] font-bold text-[#472d1f]">
                   <span>Claim</span>
                   <SolSymbol className="h-3 w-3" />
