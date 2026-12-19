@@ -1650,12 +1650,7 @@ export function MobileWalletExperience() {
                           {!isOnline ? (
                             <span
                               id="send-mode-indicator"
-                              className="inline-flex items-center gap-1.5 rounded-full border border-[#d9c7b6] px-2.5 py-0.5 text-[10.5px] font-semibold text-[#593a29]"
-                              style={{
-                                backgroundImage:
-                                  'radial-gradient(#593a29 0.55px, transparent 0.55px), linear-gradient(135deg, #f5ede3 0%, #eadbc9 100%)',
-                                backgroundSize: '6px 6px, 100% 100%',
-                              }}
+                              className="inline-flex items-center gap-1.5 rounded-full border border-[#e2d4c5] bg-[#f4ece3] px-2.5 py-0.5 text-[10.5px] font-semibold text-[#593a29]"
                             >
                               <svg viewBox="0 0 12 12" fill="none" className="h-2.5 w-2.5 shrink-0" aria-hidden="true">
                                 <path d="M6 1L10.5 3.6L11 8L6 11L1.5 8L2 3.6L6 1Z" fill="#593a29" />
