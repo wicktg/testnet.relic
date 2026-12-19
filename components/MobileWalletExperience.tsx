@@ -183,7 +183,8 @@ export function MobileWalletExperience() {
 
   // Send Screen
   const [sendMode, setSendMode] = useState<SendMode>('offline');
-  const [amountInput, setAmountInput] = useState('0.0005');
+  const [amountInput, setAmountInput] = useState('0.000');
+  const [amountPristine, setAmountPristine] = useState(true);
   const [recipientInput, setRecipientInput] = useState('');
   const [resolvedRecipient, setResolvedRecipient] = useState<{
     username?: string;
@@ -531,6 +532,19 @@ export function MobileWalletExperience() {
   };
 
   const handleKeypadPress = (key: string) => {
+    if (amountPristine) {
+      setAmountPristine(false);
+      if (key === 'back') {
+        setAmountInput('0');
+        return;
+      }
+      if (key === '.') {
+        setAmountInput('0.');
+        return;
+      }
+      setAmountInput(key);
+      return;
+    }
     if (key === 'back') {
       setAmountInput((prev) => (prev.length <= 1 ? '0' : prev.slice(0, -1)));
       return;
@@ -547,11 +561,14 @@ export function MobileWalletExperience() {
   };
 
   const handleMaxPress = () => {
+    setAmountPristine(false);
     const srcWei = sendMode === 'offline' ? vaultWei : eoaWei;
     if (srcWei > 0n) {
-      setAmountInput(Number(formatEther(srcWei)).toFixed(4));
+      const exact = formatEther(srcWei);
+      const parts = exact.split('.');
+      setAmountInput(parts[1] ? `${parts[0]}.${parts[1].slice(0, 6)}` : parts[0]);
     } else {
-      setAmountInput('0.0005');
+      setAmountInput('0.000');
     }
   };
 
@@ -895,15 +912,23 @@ export function MobileWalletExperience() {
     return <div className="min-h-screen bg-[#faf8f5]" />;
   }
 
-  const totalEthText = hasLoadedBalances ? Number(formatEther(eoaWei + vaultWei)).toFixed(4) : '0.0000';
-  const eoaText = hasLoadedBalances ? Number(formatEther(eoaWei)).toFixed(4) : '0.0000';
-  const vaultText = hasLoadedBalances ? Number(formatEther(vaultWei)).toFixed(4) : '0.0000';
+  const formatEthBalance = (wei: bigint): string => {
+    if (wei <= 0n) return '0.000';
+    const num = Number(formatEther(wei));
+    if (num < 0.0001) return '<0.0001';
+    const fixed4 = num.toFixed(4);
+    return fixed4.endsWith('0') ? num.toFixed(3) : fixed4;
+  };
+
+  const totalEthText = hasLoadedBalances ? formatEthBalance(eoaWei + vaultWei) : '0.000';
+  const eoaText = hasLoadedBalances ? formatEthBalance(eoaWei) : '0.000';
+  const vaultText = hasLoadedBalances ? formatEthBalance(vaultWei) : '0.000';
   const pendingRelics = inbox.filter((i) => i.status === 'pending');
   const pendingInboxWei = pendingRelics.reduce(
     (acc, i) => acc + BigInt(i.payload.voucher.amount),
     0n
   );
-  const pendingEthText = Number(formatEther(pendingInboxWei)).toFixed(4);
+  const pendingEthText = formatEthBalance(pendingInboxWei);
 
   const combinedHistory = [
     ...inbox.map((entry, idx) => ({
@@ -1208,6 +1233,8 @@ export function MobileWalletExperience() {
                         type="button"
                         onClick={() => {
                           setSendMode('offline');
+                          setAmountInput('0.000');
+                          setAmountPristine(true);
                           setScreen('send');
                         }}
                         className="flex flex-col items-center justify-center gap-1.5 rounded-[20px] border border-white/85 bg-white/75 py-3 text-[12px] font-semibold text-[#14100e] shadow-xs backdrop-blur-md transition active:scale-[0.98]"
@@ -1502,19 +1529,16 @@ export function MobileWalletExperience() {
                         </div>
                       </header>
 
-                      {/* Frosted Amount Card + Live Relic Visual Tier Preview */}
+                      {/* Frosted Amount Card */}
                       <div className="mt-4 flex items-center justify-between rounded-[24px] border border-white/85 bg-white/70 px-5 py-4 shadow-xs backdrop-blur-xl">
-                        <div className="flex items-center gap-2">
-                          <ObsidianRelicStone amountEth={Number(amountInput || 0)} size="sm" />
-                          <div className="flex items-center gap-1">
-                            <EthSymbol className="h-5 w-5 text-[#593a29]" />
-                            <span
-                              id="keypad-amount-display"
-                              className="text-[2rem] font-bold leading-none tracking-[-0.04em] tabular-nums text-[#14100e]"
-                            >
-                              {amountInput}
-                            </span>
-                          </div>
+                        <div className="flex items-center gap-1.5">
+                          <EthSymbol className="h-5 w-5 text-[#593a29]" />
+                          <span
+                            id="keypad-amount-display"
+                            className="text-[2rem] font-bold leading-none tracking-[-0.04em] tabular-nums text-[#14100e]"
+                          >
+                            {amountInput}
+                          </span>
                         </div>
                         <button
                           type="button"
