@@ -1,5 +1,6 @@
 import Link from 'next/link';
 import { ArrowRight, Smartphone } from 'lucide-react';
+import { EthSymbol } from './RelicBrandIcons';
 
 export function ClosingShowcaseSection() {
   return (
@@ -10,7 +11,6 @@ export function ClosingShowcaseSection() {
           alt="Relic mobile experience"
           className="absolute inset-0 h-full w-full object-cover object-[50%_22%]"
         />
-        {/* Subtle warm atmospheric glaze so white text stays crisp while preserving the bright sky mood */}
         <div className="absolute inset-0 bg-gradient-to-b from-[#1e1714]/45 via-[#2a1f18]/20 to-[#14100e]/65" />
 
         <div className="relative z-10 mx-auto max-w-6xl px-4 sm:px-6">
@@ -21,29 +21,29 @@ export function ClosingShowcaseSection() {
           </h2>
 
           <p className="mx-auto mt-4 max-w-[430px] text-[14px] leading-relaxed text-white/85">
-            Open your mobile wallet and send ETH anywhere, with or without internet.
+            Open your mobile wallet and send anywhere, with or without internet.
           </p>
 
           <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
             <Link
               href="/wallet"
-              className="inline-flex items-center gap-2 rounded-full bg-[#14100e] px-5 py-2.5 text-[13px] font-semibold text-[#faf8f5] shadow-lg transition-colors hover:bg-[#2a201b]"
+              className="inline-flex items-center gap-2 rounded-full border border-[#8a644d]/40 bg-gradient-to-b from-[#6e4b37] via-[#593a29] to-[#472d1f] px-5 py-2.5 text-[13px] font-semibold text-[#faf8f5] shadow-lg transition hover:brightness-105"
             >
-              <Smartphone className="h-4 w-4 text-[#c59d82]" />
+              <Smartphone className="h-4 w-4 text-[#e8d5c2]" />
               <span>Open Mobile Wallet</span>
             </Link>
             <a
               href="https://explorer.testnet.chain.robinhood.com/address/0xf6bc71f9bd2f01f638d236f7e643707628dd28f8"
               target="_blank"
               rel="noreferrer"
-              className="inline-flex items-center gap-2 rounded-full bg-[#7a543e] px-5 py-2.5 text-[13px] font-semibold text-[#faf8f5] shadow-lg transition-colors hover:bg-[#5c3d2c]"
+              className="inline-flex items-center gap-2 rounded-full border border-white/80 bg-white/90 px-5 py-2.5 text-[13px] font-semibold text-[#472d1f] shadow-lg backdrop-blur-md transition hover:bg-white"
             >
-              <span>Inspect RelicVault</span>
+              <span>Inspect Vault</span>
               <ArrowRight className="h-3.5 w-3.5" />
             </a>
           </div>
 
-          {/* 3D Curved Perspective Card Ring (1:1 Mineral Screenshot 3) */}
+          {/* 3D Curved Perspective Card Ring */}
           <div
             className="mx-auto mt-24 grid max-w-[1020px] grid-cols-1 gap-3 sm:grid-cols-3 lg:grid-cols-5 lg:items-center"
             style={{ perspective: '1200px' }}
@@ -51,15 +51,15 @@ export function ClosingShowcaseSection() {
             {/* Card 1 */}
             <div className="hidden rounded-[18px] border border-white/50 bg-white/88 p-4 text-left text-[#1c1714] shadow-xl backdrop-blur-md lg:block lg:[transform:rotateY(20deg)_translateY(14px)]">
               <div className="text-[10px] font-semibold uppercase tracking-wider text-[#7c6a5e]">
-                Simulator
+                Live Escrow
               </div>
               <div className="mt-2 flex h-16 items-end gap-1.5">
-                <span className="h-7 w-2.5 rounded-full bg-[#7a543e]/40" />
-                <span className="h-10 w-2.5 rounded-full bg-[#7a543e]/65" />
-                <span className="h-12 w-2.5 rounded-full bg-[#7a543e]" />
-                <span className="h-14 w-2.5 rounded-full bg-[#14100e]" />
+                <span className="h-7 w-2.5 rounded-full bg-[#7a543e]/35" />
+                <span className="h-10 w-2.5 rounded-full bg-[#7a543e]/55" />
+                <span className="h-12 w-2.5 rounded-full bg-[#7a543e]/80" />
+                <span className="h-14 w-2.5 rounded-full bg-[#593a29]" />
               </div>
-              <div className="mt-2 text-[11px] font-semibold text-[#1c1714]">Escrow Model</div>
+              <div className="mt-2 text-[11px] font-semibold text-[#1c1714]">Vault Backed</div>
             </div>
 
             {/* Card 2 */}
@@ -68,13 +68,13 @@ export function ClosingShowcaseSection() {
                 Pay Offline
               </div>
               <div className="mt-1 text-[15px] font-semibold leading-snug">
-                Instant Sign
+                Instant Seal
               </div>
               <div className="mt-3 flex items-center justify-between rounded-xl bg-[#f3ede6] px-3 py-2">
                 <span className="font-mono-code text-[12px] font-semibold text-[#7a543e]">
-                  Ready
+                  Relic
                 </span>
-                <span className="text-[11px] font-semibold text-[#2e6f40]">Offline</span>
+                <span className="text-[11px] font-semibold text-[#593a29]">No Signal</span>
               </div>
             </div>
 
@@ -84,11 +84,12 @@ export function ClosingShowcaseSection() {
                 Relic Mobile
               </div>
               <div className="mt-1.5 text-[16px] font-semibold leading-snug">
-                Move ETH without signal effortlessly
+                Move funds without signal effortlessly
               </div>
               <div className="mt-5 text-[11px] text-white/75">Locked Balance</div>
-              <div className="text-[22px] font-semibold tracking-tight tabular-nums">
-                0.0020 <span className="text-[12px] font-normal text-white/75">ETH</span>
+              <div className="mt-0.5 inline-flex items-center gap-1.5 text-[22px] font-semibold tracking-tight tabular-nums">
+                <EthSymbol className="h-4.5 w-4.5 text-[#e8d5c2]" />
+                <span>0.0020</span>
               </div>
             </div>
 
@@ -97,10 +98,11 @@ export function ClosingShowcaseSection() {
               <div className="text-[10px] font-semibold uppercase tracking-wider text-white/80">
                 Receiver
               </div>
-              <div className="mt-1 text-[15px] font-semibold">Claim Anytime</div>
-              <div className="mt-5 text-[11px] text-white/75">Payment Amount</div>
-              <div className="font-mono-code text-[17px] font-semibold tabular-nums">
-                0.0005 ETH
+              <div className="mt-1 text-[15px] font-semibold">Crack &amp; Claim</div>
+              <div className="mt-5 text-[11px] text-white/75">Relic Value</div>
+              <div className="mt-0.5 inline-flex items-center gap-1 font-mono-code text-[17px] font-semibold tabular-nums">
+                <EthSymbol className="h-4 w-4 text-[#f5e7d8]" />
+                <span>0.0005</span>
               </div>
             </div>
 

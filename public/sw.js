@@ -5,9 +5,10 @@ const CORE_URLS = [
   '/manifest.webmanifest',
   '/icon.svg',
   '/images/hero-phone-portrait.jpg',
-  '/images/voucher-obsidian-card.jpg',
-  '/images/sim-collateral-card.jpg',
-  '/images/sim-hills-bg.jpg',
+  '/images/bento-step-lock.jpg',
+  '/images/bento-step-relic.jpg',
+  '/images/bento-step-settle.jpg',
+  '/images/mobile-only-relic.jpg',
   '/images/closing-sky-portrait.jpg',
   '/images/horizon-beam.jpg',
 ];

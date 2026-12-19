@@ -3,27 +3,58 @@
 import { useState } from 'react';
 import Link from 'next/link';
 import { ArrowRight } from 'lucide-react';
+import {
+  EthSymbol,
+  RelicCrystalNavIcon,
+  RelicLockIcon,
+  RelicNetworkStoneIcon,
+  RelicReceiveIcon,
+  RelicSendIcon,
+  RelicShieldSolidIcon,
+} from './RelicBrandIcons';
 import { RelicLogo } from './RelicLogo';
 
 const LEFT_NODES = [
-  { label: '712', title: 'EIP-712 Typed Data', pos: 'left-[15%] top-[92px]' },
-  { label: '46630', title: 'Robinhood Chain Testnet', pos: 'left-[5.5%] top-[192px]' },
-  { label: 'OFF', title: 'Offline Signed Relics', pos: 'left-[15.5%] top-[312px]' },
+  { id: 'shield', title: 'Cryptographic Seal', pos: 'left-[15%] top-[92px]' },
+  { id: 'network', title: 'Robinhood Testnet', pos: 'left-[5.5%] top-[192px]' },
+  { id: 'send', title: 'Instant Transfer', pos: 'left-[15.5%] top-[312px]' },
 ];
 
 const RIGHT_NODES = [
-  { label: 'PWA', title: 'Offline Service Worker', pos: 'right-[15%] top-[92px]' },
-  { label: 'ETH', title: 'Escrowed Native ETH', pos: 'right-[5.5%] top-[192px]' },
-  { label: '120s', title: 'Anti-Rug Exit Timelock', pos: 'right-[15.5%] top-[312px]' },
+  { id: 'crystal', title: 'Obsidian Relics', pos: 'right-[15%] top-[92px]' },
+  { id: 'eth', title: 'Locked Native ETH', pos: 'right-[5.5%] top-[192px]' },
+  { id: 'lock', title: 'Safe Vault Protection', pos: 'right-[15.5%] top-[312px]' },
 ];
 
+function renderNodeIcon(id: string) {
+  switch (id) {
+    case 'shield':
+      return <RelicShieldSolidIcon className="h-5 w-5" />;
+    case 'network':
+      return <RelicNetworkStoneIcon className="h-5 w-5" />;
+    case 'send':
+      return <RelicSendIcon className="h-5 w-5" />;
+    case 'crystal':
+      return <RelicCrystalNavIcon className="h-5 w-5" />;
+    case 'eth':
+      return <EthSymbol className="h-5 w-5 text-[#593a29]" />;
+    case 'lock':
+      return <RelicLockIcon className="h-5 w-5" />;
+    default:
+      return <RelicReceiveIcon className="h-5 w-5" />;
+  }
+}
+
 export function HeroSection() {
-  const [phoneTab, setPhoneTab] = useState<'vault' | 'voucher'>('vault');
+  const [phoneTab, setPhoneTab] = useState<'vault' | 'relic'>('vault');
 
   return (
     <section className="relative overflow-hidden bg-gradient-to-b from-[#ffffff] via-[#faf8f5] to-[#faf8f5] px-4 pb-12 pt-14 text-center sm:px-6 md:pt-20">
       {/* Radiating Circuit Network (Desktop) */}
-      <div className="pointer-events-none absolute inset-x-0 top-0 mx-auto hidden h-[520px] max-w-[1260px] lg:block" aria-hidden="true">
+      <div
+        className="pointer-events-none absolute inset-x-0 top-0 mx-auto hidden h-[520px] max-w-[1260px] lg:block"
+        aria-hidden="true"
+      >
         <svg className="h-full w-full" viewBox="0 0 1260 520" fill="none" preserveAspectRatio="xMidYMid slice">
           <path d="M90 214 H230 L330 314 H480" stroke="#E5DDD3" strokeWidth="1.2" />
           <path d="M210 114 H290 L388 214 H490" stroke="#E5DDD3" strokeWidth="1.2" />
@@ -31,7 +62,6 @@ export function HeroSection() {
           <path d="M1170 214 H1030 L930 314 H780" stroke="#E5DDD3" strokeWidth="1.2" />
           <path d="M1050 114 H970 L872 214 H770" stroke="#E5DDD3" strokeWidth="1.2" />
           <path d="M1050 334 H955 L865 244 H765" stroke="#E5DDD3" strokeWidth="1.2" />
-          {/* Warm Obsidian-brown active pulses */}
           <path d="M290 114 L348 172" stroke="#7A543E" strokeWidth="2" strokeLinecap="round" opacity="0.65" />
           <path d="M970 114 L912 172" stroke="#7A543E" strokeWidth="2" strokeLinecap="round" opacity="0.65" />
           <path d="M262 246 L305 289" stroke="#9C7157" strokeWidth="1.8" strokeLinecap="round" opacity="0.45" />
@@ -40,21 +70,21 @@ export function HeroSection() {
 
         {LEFT_NODES.map((n) => (
           <div
-            key={n.label}
+            key={n.id}
             title={n.title}
-            className={`absolute flex h-11 w-11 items-center justify-center rounded-full border border-[#e6ded4] bg-white text-[11px] font-bold tracking-tight text-[#7a543e] shadow-[0_8px_22px_rgba(28,23,20,0.06)] ${n.pos}`}
+            className={`absolute flex h-11 w-11 items-center justify-center rounded-full border border-[#e6ded4] bg-white shadow-[0_8px_22px_rgba(28,23,20,0.06)] ${n.pos}`}
           >
-            {n.label}
+            {renderNodeIcon(n.id)}
           </div>
         ))}
 
         {RIGHT_NODES.map((n) => (
           <div
-            key={n.label}
+            key={n.id}
             title={n.title}
-            className={`absolute flex h-11 w-11 items-center justify-center rounded-full border border-[#e6ded4] bg-white text-[11px] font-bold tracking-tight text-[#7a543e] shadow-[0_8px_22px_rgba(28,23,20,0.06)] ${n.pos}`}
+            className={`absolute flex h-11 w-11 items-center justify-center rounded-full border border-[#e6ded4] bg-white shadow-[0_8px_22px_rgba(28,23,20,0.06)] ${n.pos}`}
           >
-            {n.label}
+            {renderNodeIcon(n.id)}
           </div>
         ))}
       </div>
@@ -76,11 +106,11 @@ export function HeroSection() {
           entry <span className="text-[#7c6a5e]">to the</span>
           <br className="hidden sm:inline" /> offline{' '}
           <span className="mx-1 inline-flex -translate-y-1 items-center align-middle">
-            <span className="flex h-10 w-10 items-center justify-center rounded-full border-2 border-white bg-gradient-to-br from-[#2b211b] to-[#14100e] text-[9px] font-bold tracking-tighter text-[#faf8f5] shadow-md sm:h-11 sm:w-11 sm:text-[9.5px]">
-              ETH
+            <span className="flex h-10 w-10 items-center justify-center rounded-full border-2 border-white bg-gradient-to-br from-[#f3ede6] to-[#ded2c5] text-[#472d1f] shadow-md sm:h-11 sm:w-11">
+              <EthSymbol className="h-5 w-5" />
             </span>
-            <span className="-ml-2.5 flex h-10 w-10 items-center justify-center rounded-full border-2 border-white bg-gradient-to-br from-[#b48a6e] to-[#7a543e] p-2 shadow-md sm:h-11 sm:w-11">
-              <RelicLogo className="h-full w-full brightness-150" />
+            <span className="-ml-2.5 flex h-10 w-10 items-center justify-center rounded-full border-2 border-white bg-white p-1.5 shadow-md sm:h-11 sm:w-11">
+              <RelicLogo className="h-full w-full" />
             </span>
           </span>{' '}
           <span className="text-[#7c6a5e]">world of</span>
@@ -89,36 +119,33 @@ export function HeroSection() {
         </h1>
 
         <p className="mx-auto mt-5 max-w-[460px] text-[14.5px] leading-relaxed text-[#6b5e54] sm:text-[15.5px]">
-          Send and receive ETH even without internet. Lock ETH once, sign offline payments, and settle when back online.
+          Send and receive with zero signal. Lock funds once, pass an offline Relic to any friend, and crack it open when back online.
         </p>
 
         <div className="mt-6">
           <Link
             href="/wallet"
-            className="inline-flex items-center gap-3 rounded-full bg-[#14100e] py-2 pl-5 pr-2 text-[13.5px] font-semibold text-[#faf8f5] shadow-[0_12px_28px_rgba(20,16,14,0.16)] transition-transform hover:scale-[1.01] hover:bg-[#2a201b]"
+            className="inline-flex items-center gap-3 rounded-full border border-[#8a644d]/40 bg-gradient-to-b from-[#6e4b37] via-[#593a29] to-[#472d1f] py-2 pl-5 pr-2 text-[13.5px] font-semibold text-[#faf8f5] shadow-[0_12px_28px_rgba(71,45,31,0.22)] transition hover:scale-[1.01] hover:brightness-105"
           >
             <span>Open Mobile Wallet</span>
-            <span className="flex h-6 w-6 items-center justify-center rounded-full bg-[#faf8f5] text-[#14100e]">
+            <span className="flex h-6 w-6 items-center justify-center rounded-full bg-[#faf8f5] text-[#472d1f]">
               <ArrowRight className="h-3.5 w-3.5" />
             </span>
           </Link>
         </div>
 
-        {/* Centered Realistic iPhone Frame (1:1 Mineral Mockup) */}
+        {/* Centered Realistic iPhone Frame */}
         <div className="mt-10 flex justify-center sm:mt-12">
           <div className="w-[292px] rounded-[46px] border border-[#3d3028] bg-gradient-to-b from-[#29201b] to-[#14100e] p-[9px] shadow-[0_32px_72px_rgba(20,16,14,0.22)] sm:w-[310px]">
             <div className="relative overflow-hidden rounded-[37px] bg-[#1e1714] text-left text-white">
-              {/* Background editorial photo */}
               <img
                 src="/images/hero-phone-portrait.jpg"
                 alt="Relic Mobile Wallet preview"
                 className="absolute inset-0 h-full w-full object-cover object-[74%_20%]"
               />
-              {/* Warm Obsidian atmospheric vignette for crisp text readability */}
               <div className="absolute inset-0 bg-gradient-to-b from-[#3d2b20]/70 via-[#2a1d15]/45 to-[#14100e]/85" />
 
               <div className="relative z-10 flex min-h-[540px] flex-col justify-between p-4 pb-6">
-                {/* Dynamic island + brand bar */}
                 <div>
                   <div className="mx-auto mb-3.5 h-[20px] w-[86px] rounded-full bg-[#0e0b09]" />
                   <div className="mb-4 flex items-center justify-center gap-2">
@@ -128,7 +155,6 @@ export function HeroSection() {
                     <span className="text-[14px] font-semibold tracking-tight text-white">Relic</span>
                   </div>
 
-                  {/* Inset hairline glass card matching Mineral phone UI */}
                   <div className="rounded-[22px] border border-white/35 bg-[#1c140f]/30 p-4 backdrop-blur-md">
                     <div className="flex items-start justify-between">
                       <div>
@@ -136,7 +162,7 @@ export function HeroSection() {
                         <div className="text-[11px] text-white/75">Robinhood Testnet</div>
                       </div>
                       <span className="rounded-full bg-white/15 px-2 py-0.5 font-mono-code text-[10px] text-white/90">
-                        Ready
+                        Active
                       </span>
                     </div>
 
@@ -144,9 +170,9 @@ export function HeroSection() {
                       <div className="text-[11px] text-white/75">
                         {phoneTab === 'vault' ? 'Locked balance' : 'Offline Relic'}
                       </div>
-                      <div className="text-[28px] font-semibold leading-tight tracking-[-0.03em] tabular-nums text-white">
-                        {phoneTab === 'vault' ? '0.0020' : '0.0005'}{' '}
-                        <span className="text-[14px] font-medium text-white/80">ETH</span>
+                      <div className="mt-0.5 inline-flex items-center gap-1.5 text-[28px] font-semibold leading-tight tracking-[-0.03em] tabular-nums text-white">
+                        <EthSymbol className="h-5 w-5 text-[#e8d5c2]" />
+                        <span>{phoneTab === 'vault' ? '0.0020' : '0.0005'}</span>
                       </div>
                     </div>
 
@@ -156,7 +182,7 @@ export function HeroSection() {
                         onClick={() => setPhoneTab('vault')}
                         className={`rounded-full px-3.5 py-1 text-[11px] font-semibold transition ${
                           phoneTab === 'vault'
-                            ? 'bg-white text-[#14100e]'
+                            ? 'bg-white text-[#472d1f]'
                             : 'bg-white/20 text-white hover:bg-white/30'
                         }`}
                       >
@@ -164,10 +190,10 @@ export function HeroSection() {
                       </button>
                       <button
                         type="button"
-                        onClick={() => setPhoneTab('voucher')}
+                        onClick={() => setPhoneTab('relic')}
                         className={`rounded-full px-3.5 py-1 text-[11px] font-semibold transition ${
-                          phoneTab === 'voucher'
-                            ? 'bg-white text-[#14100e]'
+                          phoneTab === 'relic'
+                            ? 'bg-white text-[#472d1f]'
                             : 'bg-white/20 text-white hover:bg-white/30'
                         }`}
                       >
@@ -175,7 +201,6 @@ export function HeroSection() {
                       </button>
                     </div>
 
-                    {/* Crisp white step/settlement line */}
                     <svg className="mt-5 h-16 w-full" viewBox="0 0 220 68" fill="none" aria-hidden="true">
                       <path
                         d={

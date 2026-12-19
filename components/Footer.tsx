@@ -14,7 +14,7 @@ export function Footer() {
               <span className="text-[18px] font-semibold tracking-[-0.02em]">Relic</span>
             </Link>
             <p className="mt-3 max-w-[280px] text-[13.5px] leading-relaxed text-[#6b5e54]">
-              Simple offline ETH payments backed by locked ETH on Robinhood Chain Testnet.
+              Offline-first peer-to-peer payments backed by locked balances on Robinhood Chain Testnet.
             </p>
             <a
               href="https://explorer.testnet.chain.robinhood.com/address/0xf6bc71f9bd2f01f638d236f7e643707628dd28f8"
@@ -39,18 +39,13 @@ export function Footer() {
                 </a>
               </li>
               <li>
-                <a href="#simulator" className="hover:text-[#7a543e]">
-                  Offline Simulator
-                </a>
-              </li>
-              <li>
                 <a href="#architecture" className="hover:text-[#7a543e]">
-                  Settlement Horizon
+                  Architecture
                 </a>
               </li>
               <li>
                 <Link href="/wallet" className="font-medium text-[#7a543e] hover:underline">
-                  Mobile Wallet PWA
+                  Mobile Wallet
                 </Link>
               </li>
             </ul>
@@ -62,7 +57,7 @@ export function Footer() {
               Safety
             </h3>
             <ul className="mt-4 space-y-2.5 text-[13.5px] text-[#52463e]">
-              <li>Signed Offline</li>
+              <li>Signed Offline Relics</li>
               <li>2 Min Safety Wait</li>
               <li>Duplicate Protection</li>
               <li>Automatic Expiry</li>
@@ -76,7 +71,6 @@ export function Footer() {
             </h3>
             <ul className="mt-4 space-y-2.5 text-[13.5px] text-[#52463e]">
               <li>Robinhood Chain Testnet</li>
-              <li className="font-mono-code text-[12px] text-[#7c6a5e]">Chain ID: 46630</li>
               <li>
                 <a
                   href="https://explorer.testnet.chain.robinhood.com"
@@ -104,8 +98,8 @@ export function Footer() {
         </div>
 
         <div className="mt-12 flex flex-col items-start justify-between gap-3 border-t border-[#e6ded4] pt-6 text-[12px] text-[#8d7d71] sm:flex-row sm:items-center">
-          <span>© 2026 Relic. Built for offline-first peer-to-peer ETH payments.</span>
-          <span className="font-mono-code text-[#7a543e]">Offline Ready · Chain 46630</span>
+          <span>© 2026 Relic. Built for offline-first peer-to-peer payments.</span>
+          <span className="font-mono-code text-[#7a543e]">Robinhood Chain Testnet</span>
         </div>
       </div>
     </footer>

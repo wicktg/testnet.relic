@@ -1037,52 +1037,57 @@ export function MobileWalletExperience() {
           : 'min-h-dvh bg-[#efe8df] md:flex md:items-center md:justify-center md:p-6'
       }
     >
-      {/* Desktop Mobile-Exclusive Handoff Card */}
+      {/* Desktop Mobile-Exclusive Restriction Screen */}
       {!isMobileView && (
-        <aside className="w-full max-w-[420px]">
-          <Link
-            href="/"
-            className="mb-5 inline-flex items-center gap-2 text-[13.5px] font-semibold text-[#6b5e54] hover:text-[#1c1714]"
-          >
-            <ArrowLeft className="h-4 w-4" />
-            Back to Relic Overview
-          </Link>
-
-          <div className="rounded-[24px] border border-[#e6ded4] bg-white p-7 shadow-[0_20px_48px_rgba(20,16,14,0.08)]">
-            <span className="inline-flex rounded-full border border-[#e6ded4] bg-[#faf8f5] px-3 py-1 text-[11.5px] font-semibold text-[#7a543e]">
-              Mobile App Experience
-            </span>
-            <h1 className="mt-4 text-[1.6rem] font-semibold leading-tight tracking-[-0.03em] text-[#1c1714]">
-              Wallet creation &amp; opening is built for mobile
-            </h1>
-            <p className="mt-2.5 text-[13.5px] leading-relaxed text-[#6b5e54]">
-              Open this link on your mobile browser to create or unlock your Relic wallet directly on your phone.
-            </p>
-
-            <div className="my-5 rounded-[16px] border border-[#e6ded4] bg-[#faf8f5] p-4 text-center">
-              <div className="mx-auto mb-2.5 flex h-11 w-11 items-center justify-center">
-                <RelicLogo className="h-10 w-10" />
-              </div>
-              <div className="break-all font-mono-code text-[11.5px] text-[#52463e]">
-                {mobileUrl}
-              </div>
+        <aside className="mx-auto w-full max-w-[440px] px-4">
+          <div className="overflow-hidden rounded-[28px] border border-[#e6ded4] bg-white text-center">
+            <div className="relative h-56 w-full overflow-hidden bg-[#efe8df]">
+              <img
+                src="/images/mobile-only-relic.jpg"
+                alt="Relic mobile exclusive device preview"
+                className="h-full w-full object-cover object-center"
+              />
+              <div className="absolute inset-0 bg-gradient-to-t from-white via-transparent to-transparent" />
             </div>
 
-            <button
-              type="button"
-              onClick={async () => {
-                const ok = await copyTextSafe(mobileUrl);
-                if (!ok) {
-                  window.prompt('Copy mobile wallet URL:', mobileUrl);
-                  return;
-                }
-                setCopiedUrl(true);
-                setTimeout(() => setCopiedUrl(false), 1400);
-              }}
-              className={`w-full rounded-full py-2.5 text-[13px] font-semibold ${ROCK_BTN}`}
-            >
-              {copiedUrl ? 'Copied Mobile Link' : 'Copy Mobile Link'}
-            </button>
+            <div className="px-7 pb-7 pt-2">
+              <div className="mx-auto mb-3 flex h-10 w-10 items-center justify-center">
+                <RelicLogo className="h-9 w-9" />
+              </div>
+              <span className="inline-flex rounded-full border border-[#e6ded4] bg-[#faf8f5] px-3 py-1 text-[11px] font-semibold text-[#7a543e]">
+                Mobile Access Only
+              </span>
+              <h1 className="mt-3.5 text-[1.5rem] font-semibold leading-tight tracking-[-0.03em] text-[#1c1714]">
+                Restricted to mobile devices
+              </h1>
+              <p className="mt-2 text-[13.5px] leading-relaxed text-[#6b5e54]">
+                The Relic wallet experience is built exclusively for phones. Open this page on your mobile browser to access your wallet and crack Relics.
+              </p>
+
+              <div className="mt-5 flex flex-col gap-2.5 sm:flex-row">
+                <button
+                  type="button"
+                  onClick={async () => {
+                    const ok = await copyTextSafe(mobileUrl);
+                    if (!ok) {
+                      window.prompt('Copy mobile wallet URL:', mobileUrl);
+                      return;
+                    }
+                    setCopiedUrl(true);
+                    setTimeout(() => setCopiedUrl(false), 1400);
+                  }}
+                  className="flex-1 rounded-full border border-[#e6ded4] bg-[#faf8f5] py-2.5 text-[12.5px] font-semibold text-[#593a29] transition hover:bg-[#f3ede6]"
+                >
+                  {copiedUrl ? 'Link Copied' : 'Copy Link'}
+                </button>
+                <Link
+                  href="/"
+                  className={`flex-1 rounded-full py-2.5 text-center text-[12.5px] font-semibold ${ROCK_BTN}`}
+                >
+                  Back to Home
+                </Link>
+              </div>
+            </div>
           </div>
         </aside>
       )}
