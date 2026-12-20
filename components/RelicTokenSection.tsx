@@ -4,20 +4,19 @@ import {
   RelicFairLaunchIcon,
   RelicScamAlertIcon,
   RelicTokenCoinIcon,
-  SolSymbol,
 } from './RelicBrandIcons';
 
 export function RelicTokenSection() {
   return (
     <section id="token" className="mx-auto max-w-6xl px-4 py-14 sm:px-6 md:py-20">
       {/* Top Monolith Hero Banner */}
-      <div className="relative overflow-hidden rounded-[28px] bg-[#14100e] px-7 py-14 text-[#faf8f5] sm:px-14 sm:py-20">
+      <div className="relative overflow-hidden rounded-[28px] bg-[#14100e] px-7 py-16 text-center text-[#faf8f5] sm:px-14 sm:py-24">
         <img
           src="/images/token-relic-hero.jpg"
           alt="Obsidian $RELIC monolith"
-          className="absolute inset-0 h-full w-full object-cover object-[78%_center] opacity-95"
+          className="absolute inset-0 h-full w-full object-cover object-center opacity-70"
         />
-        <div className="absolute inset-0 bg-gradient-to-r from-[#14100e] via-[#14100e]/78 to-[#14100e]/20" />
+        <div className="absolute inset-0 bg-gradient-to-b from-[#14100e]/85 via-[#14100e]/55 to-[#14100e]/90" />
         {/* Custom coded dot & topographic geometry texture */}
         <div
           className="pointer-events-none absolute inset-0 opacity-[0.07]"
@@ -27,7 +26,7 @@ export function RelicTokenSection() {
           }}
         />
         <svg
-          className="pointer-events-none absolute -right-12 -top-12 h-[340px] w-[340px] opacity-[0.14]"
+          className="pointer-events-none absolute left-1/2 top-1/2 h-[360px] w-[360px] -translate-x-1/2 -translate-y-1/2 opacity-[0.14]"
           viewBox="0 0 320 320"
           fill="none"
           aria-hidden="true"
@@ -37,42 +36,15 @@ export function RelicTokenSection() {
           <path d="M160 32L252 108L230 226L160 284L90 226L68 108L160 32Z" stroke="#EED8B8" strokeWidth="0.9" />
         </svg>
 
-        <div className="relative z-10 flex flex-col justify-between gap-10 lg:flex-row lg:items-end">
-          <div className="max-w-[520px]">
-            <h2 className="text-[2.35rem] font-semibold leading-[1.04] tracking-[-0.038em] sm:text-[3.4rem]">
-              $RELIC{' '}
-              <span className="block text-[#c5b3a6]">is coming soon</span>
-            </h2>
+        <div className="relative z-10 mx-auto max-w-[540px]">
+          <h2 className="text-[2.45rem] font-semibold leading-[1.04] tracking-[-0.038em] sm:text-[3.6rem]">
+            $RELIC{' '}
+            <span className="block text-[#c5b3a6]">is coming soon</span>
+          </h2>
 
-            <p className="mt-4 max-w-[440px] text-[14.5px] leading-relaxed text-[#ddd1c7]">
-              Built to grow alongside Relic on Solana with clean supply mechanics, fee buybacks and burns, and ongoing rewards for everyday wallet users.
-            </p>
-          </div>
-
-          <div className="w-full max-w-[360px] rounded-[22px] border border-white/15 bg-[#1b1512]/75 p-5 backdrop-blur-xl">
-            <div className="flex items-center justify-between text-[11px] font-semibold uppercase tracking-wider text-[#c5b3a6]">
-              <span>Launch Posture</span>
-              <span className="inline-flex items-center gap-1 text-[#eed8b8]">
-                <SolSymbol className="h-3 w-3" />
-                <span>Solana</span>
-              </span>
-            </div>
-
-            <div className="mt-3.5 grid grid-cols-2 gap-2.5">
-              <div className="rounded-[14px] border border-white/10 bg-white/[0.04] px-3 py-2.5">
-                <div className="text-[10.5px] text-[#b4a397]">Dev Buy</div>
-                <div className="mt-0.5 font-mono-code text-[15px] font-semibold text-[#faf8f5]">
-                  0%
-                </div>
-              </div>
-              <div className="rounded-[14px] border border-white/10 bg-white/[0.04] px-3 py-2.5">
-                <div className="text-[10.5px] text-[#b4a397]">Insider Clusters</div>
-                <div className="mt-0.5 font-mono-code text-[15px] font-semibold text-[#faf8f5]">
-                  None
-                </div>
-              </div>
-            </div>
-          </div>
+          <p className="mx-auto mt-4 max-w-[460px] text-[14.5px] leading-relaxed text-[#ddd1c7]">
+            Built to grow alongside Relic on Solana with clean supply mechanics, fee buybacks and burns, and ongoing rewards for everyday wallet users.
+          </p>
         </div>
       </div>
 

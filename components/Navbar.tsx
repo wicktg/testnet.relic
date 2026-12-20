@@ -24,9 +24,6 @@ export function Navbar() {
         </nav>
 
         <div className="flex items-center gap-3">
-          <span className="hidden rounded-full bg-[#7a543e]/10 px-3 py-1 text-[12px] font-semibold text-[#7a543e] sm:inline-flex">
-            Solana Mainnet
-          </span>
           <Link
             href="/wallet"
             className="inline-flex items-center gap-2.5 rounded-full border border-[#8a644d]/40 bg-gradient-to-b from-[#6e4b37] via-[#593a29] to-[#472d1f] py-1.5 pl-4 pr-1.5 text-[13px] font-semibold text-[#faf8f5] transition hover:brightness-105"
