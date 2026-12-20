@@ -44,6 +44,11 @@ export function Footer() {
                 </a>
               </li>
               <li>
+                <a href="#token" className="hover:text-[#7a543e]">
+                  $RELIC Token
+                </a>
+              </li>
+              <li>
                 <Link href="/wallet" className="font-medium text-[#7a543e] hover:underline">
                   Mobile Wallet
                 </Link>

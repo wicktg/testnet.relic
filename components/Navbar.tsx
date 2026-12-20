@@ -18,6 +18,9 @@ export function Navbar() {
           <a href="#architecture" className="transition-colors hover:text-[#1c1714]">
             Architecture
           </a>
+          <a href="#token" className="transition-colors hover:text-[#1c1714]">
+            $RELIC
+          </a>
         </nav>
 
         <div className="flex items-center gap-3">

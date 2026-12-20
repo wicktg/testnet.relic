@@ -2,6 +2,7 @@ import { Navbar } from '@/components/Navbar';
 import { HeroSection } from '@/components/HeroSection';
 import { HowItWorksSection } from '@/components/HowItWorksSection';
 import { ArchitectureHorizonSection } from '@/components/ArchitectureHorizonSection';
+import { RelicTokenSection } from '@/components/RelicTokenSection';
 import { ClosingShowcaseSection } from '@/components/ClosingShowcaseSection';
 import { Footer } from '@/components/Footer';
 
@@ -13,6 +14,7 @@ export default function HomePage() {
         <HeroSection />
         <HowItWorksSection />
         <ArchitectureHorizonSection />
+        <RelicTokenSection />
         <ClosingShowcaseSection />
       </main>
       <Footer />

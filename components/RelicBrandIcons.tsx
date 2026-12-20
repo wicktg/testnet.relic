@@ -456,3 +456,61 @@ export function ActivityVaultStoneIcon({ className = 'h-5 w-5' }: IconProps) {
     </svg>
   );
 }
+
+export function RelicTokenCoinIcon({ className = 'h-5 w-5' }: IconProps) {
+  return (
+    <svg className={className} viewBox="0 0 24 24" fill="none" aria-hidden="true">
+      <circle cx="12" cy="12" r="9.5" fill="#472D1F" />
+      <circle cx="12" cy="12" r="7.4" stroke="#EED8B8" strokeWidth="1.2" strokeOpacity="0.65" />
+      <path d="M12 6.6L16 10.2L15.1 15.6L12 17.6L8.9 15.6L8 10.2L12 6.6Z" fill="#EED8B8" />
+      <path d="M12 6.6L12.3 12.1L8 10.2L12 6.6Z" fill="#FAF8F5" opacity="0.7" />
+      <path d="M12.3 12.1L16 10.2L15.1 15.6L12 17.6L12.3 12.1Z" fill="#A67C60" opacity="0.85" />
+    </svg>
+  );
+}
+
+export function RelicFairLaunchIcon({ className = 'h-5 w-5' }: IconProps) {
+  return (
+    <svg className={className} viewBox="0 0 24 24" fill="none" aria-hidden="true">
+      <path d="M12 2.5L19.6 5.9V11.8C19.6 16.5 16.4 20.3 12 21.8C7.6 20.3 4.4 16.5 4.4 11.8V5.9L12 2.5Z" fill="#593A29" />
+      <circle cx="9.2" cy="11.5" r="1.4" fill="#EED8B8" />
+      <circle cx="14.8" cy="11.5" r="1.4" fill="#EED8B8" />
+      <path d="M8.5 15.6L15.5 8.6" stroke="#FAF8F5" strokeWidth="2" strokeLinecap="round" />
+    </svg>
+  );
+}
+
+export function RelicBurnFlameIcon({ className = 'h-5 w-5' }: IconProps) {
+  return (
+    <svg className={className} viewBox="0 0 24 24" fill="none" aria-hidden="true">
+      <path
+        d="M12.6 2.8C13.2 6.4 16.8 8.3 17.5 12.2C18 15.8 15.5 19.6 12 20.6C8.3 19.6 6.2 16.2 6.6 12.6C7 9.6 8.8 7.8 9.6 6.2C9.8 8.3 10.9 9.5 11.9 9.6C11.1 7.3 11.5 4.7 12.6 2.8Z"
+        fill="#593A29"
+      />
+      <path
+        d="M12 11.4C13.7 13 14.4 14.8 13.9 16.6C13.5 18 12.8 18.9 12 19.4C10.7 18.7 9.9 17.3 10 15.5C10.1 13.9 10.9 12.5 12 11.4Z"
+        fill="#EED8B8"
+      />
+    </svg>
+  );
+}
+
+export function RelicAirdropRewardIcon({ className = 'h-5 w-5' }: IconProps) {
+  return (
+    <svg className={className} viewBox="0 0 24 24" fill="none" aria-hidden="true">
+      <path d="M12 3.2L17.6 8.2L16.3 14.8L12 17.6L7.7 14.8L6.4 8.2L12 3.2Z" fill="#7A543E" />
+      <path d="M12 3.2L12.3 10.4L6.4 8.2L12 3.2Z" fill="#EED8B8" opacity="0.65" />
+      <path d="M6.4 17.8H17.6M8.8 20.6H15.2" stroke="#593A29" strokeWidth="2" strokeLinecap="round" />
+    </svg>
+  );
+}
+
+export function RelicScamAlertIcon({ className = 'h-5 w-5' }: IconProps) {
+  return (
+    <svg className={className} viewBox="0 0 24 24" fill="none" aria-hidden="true">
+      <path d="M12 3L20.8 18.6H3.2L12 3Z" fill="#472D1F" stroke="#EED8B8" strokeWidth="1.2" strokeLinejoin="round" />
+      <path d="M12 9.2V13.4" stroke="#FAF8F5" strokeWidth="2" strokeLinecap="round" />
+      <circle cx="12" cy="16" r="1.15" fill="#EED8B8" />
+    </svg>
+  );
+}
