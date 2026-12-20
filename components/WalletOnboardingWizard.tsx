@@ -268,7 +268,7 @@ export function WalletOnboardingWizard({ onWalletReady, onError }: WalletOnboard
       )}
       <span className="text-[13.5px] font-semibold text-[#52463e]">{headerTitle}</span>
       <div className="flex h-9 w-9 items-center justify-center">
-        <RelicLogo className="h-8 w-8" />
+        {step !== 'welcome' && <RelicLogo className="h-8 w-8" />}
       </div>
     </header>
   );
