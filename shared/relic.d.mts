@@ -7,6 +7,14 @@ export const APP_DOMAIN: string;
 export const APP_ORIGIN: string;
 export const RELIC_COMPUTE_UNIT_LIMIT: number;
 export const DEFAULT_PRIORITY_MICRO_LAMPORTS: number;
+export const SOLANA_BASE_SIGNATURE_FEE_LAMPORTS: bigint;
+export const RELIC_OFFLINE_TX_FEE_LAMPORTS: bigint;
+
+export function getDeterministicTxFeeLamports(
+  units?: number,
+  microLamports?: number,
+  signerCount?: number
+): bigint;
 
 export const SOLANA_CLUSTER: SolanaCluster;
 export const SOLANA_RPC_URL: string;

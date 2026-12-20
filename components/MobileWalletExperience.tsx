@@ -21,6 +21,7 @@ import bs58 from 'bs58';
 import {
   APP_ORIGIN,
   RELIC_COMPUTE_UNIT_LIMIT,
+  RELIC_OFFLINE_TX_FEE_LAMPORTS,
   type RelicAsset,
   SOLANA_CLUSTER,
   buildPriorityFeeInstructions,
@@ -32,6 +33,7 @@ import {
   fetchDurableNonceState,
   fetchSolanaWalletBalances,
   formatAssetAmount,
+  getDeterministicTxFeeLamports,
   getExplorerTxUrl,
   getClientSolanaRpcUrl,
   getSolanaConnection,
@@ -212,7 +214,8 @@ function formatAssetDisplay(baseUnits: bigint, _asset: RelicAsset = 'SOL'): stri
   return fixed4.endsWith('0') ? num.toFixed(3) : fixed4;
 }
 
-const DEFAULT_SOLANA_RENT_EXEMPT_LAMPORTS = 890_880n;
+const DEFAULT_SOLANA_RENT_EXEMPT_LAMPORTS = 329_600n;
+const DEFAULT_NONCE_RENT_EXEMPT_LAMPORTS = 535_600n;
 
 async function validateSolanaTransferPreflight(opts: {
   conn: ReturnType<typeof getSolanaConnection>;
@@ -221,8 +224,17 @@ async function validateSolanaTransferPreflight(opts: {
   feePayerPubkey: PublicKey;
   amountLamports: bigint;
   feeLamports: bigint;
-}): Promise<string | null> {
-  const { conn, sourcePubkey, destPubkey, feePayerPubkey, amountLamports, feeLamports } = opts;
+  allowSweepToZero?: boolean;
+}): Promise<{ error: string | null; adjustedAmount?: bigint; rentMin: bigint }> {
+  const {
+    conn,
+    sourcePubkey,
+    destPubkey,
+    feePayerPubkey,
+    amountLamports,
+    feeLamports,
+    allowSweepToZero = false,
+  } = opts;
   const sameFeePayer = sourcePubkey.equals(feePayerPubkey);
 
   const [sourceBalNum, destBalNum, feePayerBalNum, rentMinNum] = await Promise.all([
@@ -237,32 +249,48 @@ async function validateSolanaTransferPreflight(opts: {
   const feePayerBal = sameFeePayer ? sourceBal : BigInt(feePayerBalNum);
   const rentMin = BigInt(rentMinNum || DEFAULT_SOLANA_RENT_EXEMPT_LAMPORTS);
 
+  let effectiveAmount = amountLamports;
+
   if (sameFeePayer) {
-    if (sourceBal < amountLamports + feeLamports) {
-      return 'Not enough SOL balance.';
+    if (allowSweepToZero && sourceBal > feeLamports && sourceBal - effectiveAmount <= feeLamports + 25_000n) {
+      effectiveAmount = sourceBal - feeLamports;
     }
-    const remaining = sourceBal - amountLamports - feeLamports;
+    if (sourceBal < effectiveAmount + feeLamports) {
+      return { error: 'Not enough SOL balance.', rentMin };
+    }
+    const remaining = sourceBal - effectiveAmount - feeLamports;
     if (remaining > 0n && remaining < rentMin) {
-      return 'Leave 0.0009 SOL rent or send full balance.';
+      if (allowSweepToZero) {
+        effectiveAmount = sourceBal - feeLamports;
+      } else {
+        return { error: 'Leave 0.0004 SOL rent or tap Max.', rentMin };
+      }
     }
   } else {
-    if (sourceBal < amountLamports) {
-      return 'Not enough SOL in Offline Vault.';
+    if (allowSweepToZero && sourceBal > 0n && sourceBal - effectiveAmount <= 25_000n) {
+      effectiveAmount = sourceBal;
+    }
+    if (sourceBal < effectiveAmount) {
+      return { error: 'Not enough SOL in Offline Vault.', rentMin };
     }
     if (feePayerBal < feeLamports) {
-      return 'Main Wallet needs SOL for fee.';
+      return { error: 'Main Wallet needs SOL for fee.', rentMin };
     }
-    const remainingSource = sourceBal - amountLamports;
+    const remainingSource = sourceBal - effectiveAmount;
     if (remainingSource > 0n && remainingSource < rentMin) {
-      return 'Leave 0.0009 SOL rent or move all.';
+      return { error: 'Leave 0.0004 SOL rent or tap Max.', rentMin };
     }
   }
 
-  if (destBal + amountLamports < rentMin) {
-    return 'Min 0.0009 SOL needed for Solana rent.';
+  if (destBal + effectiveAmount < rentMin) {
+    return { error: 'Min 0.0004 SOL needed for Solana rent.', rentMin };
   }
 
-  return null;
+  return {
+    error: null,
+    adjustedAmount: effectiveAmount !== amountLamports ? effectiveAmount : undefined,
+    rentMin,
+  };
 }
 
 export function MobileWalletExperience() {
@@ -328,6 +356,8 @@ export function MobileWalletExperience() {
   // Send Screen
   const [amountInput, setAmountInput] = useState('0.000');
   const [amountPristine, setAmountPristine] = useState(true);
+  const usedMaxSendRef = useRef(false);
+  const usedMaxLockRef = useRef(false);
   const [recipientInput, setRecipientInput] = useState('');
   const [resolvedRecipient, setResolvedRecipient] = useState<{
     username?: string;
@@ -751,6 +781,7 @@ export function MobileWalletExperience() {
   };
 
   const handleKeypadPress = (key: string) => {
+    usedMaxSendRef.current = false;
     if (amountPristine) {
       setAmountPristine(false);
       if (key === 'back') {
@@ -781,13 +812,15 @@ export function MobileWalletExperience() {
 
   const handleMaxPress = () => {
     setAmountPristine(false);
-    const feeReserve = 8_000n;
+    const feeReserve = !isOnline
+      ? RELIC_OFFLINE_TX_FEE_LAMPORTS
+      : getDeterministicTxFeeLamports(RELIC_COMPUTE_UNIT_LIMIT);
     const srcUnits = !isOnline ? availableOfflineVaultLamports : mainSolLamports;
     if (srcUnits > feeReserve) {
+      usedMaxSendRef.current = true;
       setAmountInput(formatAssetAmount(srcUnits - feeReserve, 'SOL'));
-    } else if (srcUnits > 0n) {
-      setAmountInput(formatAssetAmount(srcUnits, 'SOL'));
     } else {
+      usedMaxSendRef.current = false;
       setAmountInput('0.000');
     }
   };
@@ -839,9 +872,14 @@ export function MobileWalletExperience() {
     const autoOfflineRelic = !isOnline;
 
     if (autoOfflineRelic) {
-      const claimFeeReserve = 8_000n;
-      if (parsedUnits + claimFeeReserve > availableOfflineVaultLamports) {
+      if (parsedUnits + RELIC_OFFLINE_TX_FEE_LAMPORTS > availableOfflineVaultLamports) {
         showError('Not enough SOL in Offline Vault.');
+        return;
+      }
+      const vaultRemainder =
+        availableOfflineVaultLamports - parsedUnits - RELIC_OFFLINE_TX_FEE_LAMPORTS;
+      if (vaultRemainder > 0n && vaultRemainder < DEFAULT_SOLANA_RENT_EXEMPT_LAMPORTS) {
+        showError('Leave 0.0004 SOL rent or tap Max.');
         return;
       }
 
@@ -980,27 +1018,49 @@ export function MobileWalletExperience() {
         // Fallback to standard 5000 lamports base fee
       }
 
-      const preflightErr = await validateSolanaTransferPreflight({
+      const preflight = await validateSolanaTransferPreflight({
         conn,
         sourcePubkey: wallet.mainKeypair.publicKey,
         destPubkey: destPub,
         feePayerPubkey: wallet.mainKeypair.publicKey,
         amountLamports: parsedUnits,
         feeLamports,
+        allowSweepToZero: usedMaxSendRef.current,
       });
-      if (preflightErr) {
-        showError(preflightErr);
+      if (preflight.error) {
+        showError(preflight.error);
         return;
       }
 
-      const digestHash = computeTransactionDigestHex(tx);
+      let finalSendUnits = parsedUnits;
+      let finalAmountDisplay = amountInput;
+      let activeTx = tx;
+      if (preflight.adjustedAmount && preflight.adjustedAmount > 0n) {
+        finalSendUnits = preflight.adjustedAmount;
+        finalAmountDisplay = formatAssetAmount(finalSendUnits, 'SOL');
+        activeTx = new Transaction().add(
+          ...buildPriorityFeeInstructions({
+            units: RELIC_COMPUTE_UNIT_LIMIT,
+            microLamports: priorityMicro,
+          }),
+          SystemProgram.transfer({
+            fromPubkey: wallet.mainKeypair.publicKey,
+            toPubkey: destPub,
+            lamports: Number(finalSendUnits),
+          })
+        );
+        activeTx.recentBlockhash = latest.blockhash;
+        activeTx.feePayer = wallet.mainKeypair.publicKey;
+      }
+
+      const digestHash = computeTransactionDigestHex(activeTx);
 
       setPendingSignature({
         preview: {
           kind: 'send',
           networkLabel: NETWORK_LABEL,
           actionTitle: 'Sign Transaction',
-          amountText: amountInput,
+          amountText: finalAmountDisplay,
           directionSign: '-',
           fromLabel: 'Main Wallet',
           fromAddress: wallet.address,
@@ -1019,13 +1079,13 @@ export function MobileWalletExperience() {
             kind: 'send',
             title: 'Sending SOL',
             asset: 'SOL',
-            amountText: amountInput,
+            amountText: finalAmountDisplay,
             recipientLabel: targetLabel,
             subtitle: `Confirming on ${NETWORK_LABEL}...`,
           });
           try {
-            tx.sign(wallet.mainKeypair);
-            const rawTx = tx.serialize();
+            activeTx.sign(wallet.mainKeypair);
+            const rawTx = activeTx.serialize();
             const sig = await conn.sendRawTransaction(rawTx, {
               skipPreflight: false,
               preflightCommitment: 'confirmed',
@@ -1036,6 +1096,7 @@ export function MobileWalletExperience() {
               rawTransaction: rawTx,
             });
 
+            usedMaxSendRef.current = false;
             setRecentRecipients(recordRecentRecipient(targetAddr!, resolvedRecipient.username));
             setShowRecipientDropdown(false);
             setTxHistory(
@@ -1043,14 +1104,14 @@ export function MobileWalletExperience() {
                 kind: 'send',
                 title: 'Sent SOL',
                 subtitle: `To ${targetLabel}`,
-                amount: formatAssetDisplay(parsedUnits, 'SOL'),
+                amount: formatAssetDisplay(finalSendUnits, 'SOL'),
                 txSignature: sig,
               })
             );
             setNotifications(
               addNotification({
                 kind: 'sent',
-                title: `Sent ${amountInput} SOL`,
+                title: `Sent ${finalAmountDisplay} SOL`,
                 detail: `To ${targetLabel}`,
               })
             );
@@ -1059,7 +1120,7 @@ export function MobileWalletExperience() {
               kind: 'send',
               title: 'SOL Sent',
               asset: 'SOL',
-              amountText: amountInput,
+              amountText: finalAmountDisplay,
               recipientLabel: targetLabel,
               txSignature: sig,
               confirmedSlot: conf.slot,
@@ -1072,7 +1133,7 @@ export function MobileWalletExperience() {
               actorAddress: wallet.address,
               actorUsername: username || undefined,
               counterpartyAddress: targetAddr!,
-              amountBaseUnits: parsedUnits.toString(),
+              amountBaseUnits: finalSendUnits.toString(),
               txSignature: sig,
               status: 'success',
               isOnline: true,
@@ -1146,27 +1207,49 @@ export function MobileWalletExperience() {
         // Fallback base fee
       }
 
-      const preflightErr = await validateSolanaTransferPreflight({
+      const preflight = await validateSolanaTransferPreflight({
         conn,
         sourcePubkey: fromKeypair.publicKey,
         destPubkey: toPubkey,
         feePayerPubkey: wallet.mainKeypair.publicKey,
         amountLamports: parsedUnits,
         feeLamports,
+        allowSweepToZero: usedMaxLockRef.current && (lockTab === 'unlock' || hasDurableNonce),
       });
-      if (preflightErr) {
-        showError(preflightErr);
+      if (preflight.error) {
+        showError(preflight.error);
         return;
       }
 
-      const digestHash = computeTransactionDigestHex(tx);
+      let finalLockUnits = parsedUnits;
+      let finalLockDisplay = rawAmt;
+      let activeLockTx = tx;
+      if (preflight.adjustedAmount && preflight.adjustedAmount > 0n) {
+        finalLockUnits = preflight.adjustedAmount;
+        finalLockDisplay = formatAssetAmount(finalLockUnits, 'SOL');
+        activeLockTx = new Transaction().add(
+          ...buildPriorityFeeInstructions({
+            units: RELIC_COMPUTE_UNIT_LIMIT,
+            microLamports: priorityMicro,
+          }),
+          SystemProgram.transfer({
+            fromPubkey: fromKeypair.publicKey,
+            toPubkey,
+            lamports: Number(finalLockUnits),
+          })
+        );
+        activeLockTx.recentBlockhash = latest.blockhash;
+        activeLockTx.feePayer = wallet.mainKeypair.publicKey;
+      }
+
+      const digestHash = computeTransactionDigestHex(activeLockTx);
 
       setPendingSignature({
         preview: {
           kind: lockTab,
           networkLabel: NETWORK_LABEL,
           actionTitle: lockTab === 'lock' ? 'Lock Balance' : 'Move to Main',
-          amountText: rawAmt,
+          amountText: finalLockDisplay,
           directionSign: lockTab === 'lock' ? '-' : '+',
           fromLabel: lockTab === 'lock' ? 'Main Wallet' : 'Offline Vault',
           fromAddress: fromKeypair.publicKey.toBase58(),
@@ -1185,7 +1268,7 @@ export function MobileWalletExperience() {
             kind: lockTab,
             title: lockTab === 'lock' ? 'Locking in Offline Vault' : 'Moving to Main Wallet',
             asset: 'SOL',
-            amountText: rawAmt,
+            amountText: finalLockDisplay,
             subtitle: `Confirming on ${NETWORK_LABEL}...`,
           });
 
@@ -1194,8 +1277,8 @@ export function MobileWalletExperience() {
               fromKeypair.publicKey.toBase58() === wallet.mainKeypair.publicKey.toBase58()
                 ? [wallet.mainKeypair]
                 : [wallet.mainKeypair, wallet.vaultKeypair];
-            tx.sign(...signers);
-            const rawTx = tx.serialize();
+            activeLockTx.sign(...signers);
+            const rawTx = activeLockTx.serialize();
             const sig = await conn.sendRawTransaction(rawTx, {
               skipPreflight: false,
               preflightCommitment: 'confirmed',
@@ -1224,12 +1307,13 @@ export function MobileWalletExperience() {
               }
             }
 
+            usedMaxLockRef.current = false;
             setTxHistory(
               recordTxHistoryEntry({
                 kind: lockTab,
                 title: lockTab === 'lock' ? 'Locked SOL' : 'Moved to Main',
                 subtitle: lockTab === 'lock' ? 'Offline Vault' : 'Main Wallet',
-                amount: formatAssetDisplay(parsedUnits, 'SOL'),
+                amount: formatAssetDisplay(finalLockUnits, 'SOL'),
                 txSignature: sig,
               })
             );
@@ -1239,8 +1323,8 @@ export function MobileWalletExperience() {
                 kind: 'vault',
                 title:
                   lockTab === 'lock'
-                    ? `Locked ${rawAmt} SOL`
-                    : `Unlocked ${rawAmt} SOL`,
+                    ? `Locked ${finalLockDisplay} SOL`
+                    : `Unlocked ${finalLockDisplay} SOL`,
                 detail:
                   lockTab === 'lock'
                     ? 'Moved into your Solana Offline Vault.'
@@ -1253,7 +1337,7 @@ export function MobileWalletExperience() {
               kind: lockTab,
               title: lockTab === 'lock' ? 'Balance Locked' : 'Moved to Main Wallet',
               asset: 'SOL',
-              amountText: rawAmt,
+              amountText: finalLockDisplay,
               txSignature: sig,
               confirmedSlot: conf.slot,
               statusText: 'Confirmed',
@@ -1268,7 +1352,7 @@ export function MobileWalletExperience() {
               actorAddress: wallet.address,
               actorUsername: username || undefined,
               counterpartyAddress: toPubkey.toBase58(),
-              amountBaseUnits: parsedUnits.toString(),
+              amountBaseUnits: finalLockUnits.toString(),
               txSignature: sig,
               status: 'success',
               metadata: { slot: conf.slot },
@@ -1327,6 +1411,75 @@ export function MobileWalletExperience() {
       const embeddedTx = Transaction.from(txBytes);
       const digestHash = computeTransactionDigestHex(embeddedTx);
       const nonceVal = embeddedTx.nonceInfo?.nonce || embeddedTx.recentBlockhash || p.relic.nonce;
+
+      if (isOnline) {
+        const conn = getSolanaConnection(getClientSolanaRpcUrl());
+        const embeddedSigBytes = embeddedTx.signatures?.[0]?.signature;
+        if (embeddedSigBytes) {
+          const candidateSig = bs58.encode(embeddedSigBytes);
+          const alreadyRes = await conn
+            .getSignatureStatuses([candidateSig], { searchTransactionHistory: true })
+            .catch(() => null);
+          const alreadySt = alreadyRes?.value?.[0];
+          if (
+            alreadySt &&
+            !alreadySt.err &&
+            (alreadySt.confirmationStatus === 'confirmed' ||
+              alreadySt.confirmationStatus === 'finalized')
+          ) {
+            const updated = [...inbox];
+            updated[idx] = { ...entry, status: 'claimed', claimTx: candidateSig };
+            saveInbox(updated);
+            setInbox(updated);
+            void markServerRelicClaimed(entry.id, candidateSig, wallet?.mainKeypair);
+            setRevealedAmountText(amtText);
+            setTxModal({
+              status: 'success',
+              kind: 'claim',
+              title: 'Relic Claimed',
+              asset: 'SOL',
+              amountText: amtText,
+              txSignature: candidateSig,
+              confirmedSlot: alreadySt.slot || null,
+              statusText: 'Confirmed',
+              subtitle: 'Transaction done and added to your balance.',
+            });
+            refreshLiveState();
+            return;
+          }
+        }
+
+        // Preflight check sender's Vault + Durable Nonce BEFORE prompting fingerprint
+        const nonceAccPub = embeddedTx.instructions?.[0]?.keys?.[0]?.pubkey?.toBase58();
+        const feePayerPub = embeddedTx.feePayer || new PublicKey(p.relic.vault);
+        const relicLamports = BigInt(p.relic.amount);
+        const [vaultBalNum, feeRes, rentMinNum, nonceState] = await Promise.all([
+          conn.getBalance(feePayerPub, 'confirmed'),
+          conn.getFeeForMessage(embeddedTx.compileMessage(), 'confirmed').catch(() => null),
+          conn
+            .getMinimumBalanceForRentExemption(0)
+            .catch(() => Number(DEFAULT_SOLANA_RENT_EXEMPT_LAMPORTS)),
+          nonceAccPub ? fetchDurableNonceState(conn, nonceAccPub).catch(() => null) : Promise.resolve(null),
+        ]);
+
+        if (nonceState && nonceState.nonce !== nonceVal) {
+          throw new Error('Sender nonce spent by earlier Relic.');
+        }
+
+        const claimFee = BigInt(
+          typeof feeRes?.value === 'number' && feeRes.value > 0 ? feeRes.value : 5000
+        );
+        const senderVaultBal = BigInt(vaultBalNum);
+        const rentMin = BigInt(rentMinNum || DEFAULT_SOLANA_RENT_EXEMPT_LAMPORTS);
+
+        if (senderVaultBal < relicLamports + claimFee) {
+          throw new Error('Sender vault lacks SOL for this Relic.');
+        }
+        const vaultLeftover = senderVaultBal - relicLamports - claimFee;
+        if (vaultLeftover > 0n && vaultLeftover < rentMin) {
+          throw new Error('Sender vault below Solana rent limit.');
+        }
+      }
 
       setPendingSignature({
         preview: {
@@ -2635,7 +2788,10 @@ export function MobileWalletExperience() {
                                   step="any"
                                   min="0.000001"
                                   value={lockAmt}
-                                  onChange={(e) => setLockAmt(e.target.value)}
+                                  onChange={(e) => {
+                                    usedMaxLockRef.current = false;
+                                    setLockAmt(e.target.value);
+                                  }}
                                   className="min-w-0 flex-1 bg-transparent text-[18px] font-bold tabular-nums text-[#14100e] outline-none"
                                 />
                                 {lockAmountUsd && (
@@ -2646,12 +2802,16 @@ export function MobileWalletExperience() {
                                 <button
                                   type="button"
                                   onClick={() => {
-                                    const reserve = DEFAULT_SOLANA_RENT_EXEMPT_LAMPORTS + 15_000n;
-                                    setLockAmt(
-                                      mainSolLamports > reserve
-                                        ? formatAssetAmount(mainSolLamports - reserve, 'SOL')
-                                        : formatAssetAmount(mainSolLamports, 'SOL')
-                                    );
+                                    const reserve = hasDurableNonce
+                                      ? getDeterministicTxFeeLamports(RELIC_COMPUTE_UNIT_LIMIT)
+                                      : DEFAULT_NONCE_RENT_EXEMPT_LAMPORTS + 12_000n;
+                                    if (mainSolLamports > reserve) {
+                                      usedMaxLockRef.current = true;
+                                      setLockAmt(formatAssetAmount(mainSolLamports - reserve, 'SOL'));
+                                    } else {
+                                      usedMaxLockRef.current = false;
+                                      setLockAmt('0');
+                                    }
                                   }}
                                   className="rounded-lg bg-[#f3ede6] px-2.5 py-1 text-[11px] font-semibold text-[#593a29]"
                                 >
@@ -2661,7 +2821,7 @@ export function MobileWalletExperience() {
                             </label>
                             <p className="mt-2.5 text-[11.5px] text-[#7c6a5e]">
                               {vaultSolLamports === 0n
-                                ? 'First lock requires at least 0.0009 SOL for Solana account rent.'
+                                ? 'First lock requires at least 0.0004 SOL for Solana account rent.'
                                 : hasDurableNonce
                                   ? 'Vault durable nonce active for offline SOL Relics.'
                                   : 'Auto-provisions a Solana durable nonce account on first lock.'}
@@ -2689,7 +2849,10 @@ export function MobileWalletExperience() {
                                   step="any"
                                   min="0.000001"
                                   value={unlockAmt}
-                                  onChange={(e) => setUnlockAmt(e.target.value)}
+                                  onChange={(e) => {
+                                    usedMaxLockRef.current = false;
+                                    setUnlockAmt(e.target.value);
+                                  }}
                                   className="min-w-0 flex-1 bg-transparent text-[18px] font-bold tabular-nums text-[#14100e] outline-none"
                                 />
                                 {lockAmountUsd && (
@@ -2700,6 +2863,7 @@ export function MobileWalletExperience() {
                                 <button
                                   type="button"
                                   onClick={() => {
+                                    usedMaxLockRef.current = true;
                                     setUnlockAmt(
                                       vaultSolLamports > 0n
                                         ? formatAssetAmount(vaultSolLamports, 'SOL')

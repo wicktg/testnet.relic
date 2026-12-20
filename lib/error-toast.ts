@@ -31,17 +31,25 @@ export function formatShortError(input: unknown): string {
     return 'Enter a valid Solana wallet address.';
   }
   if (
+    lower.includes('sender vault') ||
+    lower.includes('sender nonce') ||
+    lower.includes('offline vault') ||
+    lower.includes('leave 0.0004 sol')
+  ) {
+    return raw.endsWith('.') ? raw : `${raw}.`;
+  }
+  if (
     lower.includes('insufficientfundsforrent') ||
     lower.includes('funds for rent') ||
     lower.includes('rent exempt')
   ) {
-    return 'Min 0.0009 SOL needed for Solana rent.';
+    return 'Leave 0.0004 SOL for Solana rent.';
   }
   if (lower.includes('attempt to debit') || lower.includes('prior credit')) {
     return 'Not enough SOL in wallet.';
   }
   if (lower.includes('invalidaccountforfee')) {
-    return 'Vault has no SOL for fee.';
+    return 'Sender vault lacks SOL for fee.';
   }
   if (
     lower.includes('insufficient') ||

@@ -16,6 +16,19 @@ import {
 
 export const RELIC_COMPUTE_UNIT_LIMIT = 1500;
 export const DEFAULT_PRIORITY_MICRO_LAMPORTS = 250_000;
+export const SOLANA_BASE_SIGNATURE_FEE_LAMPORTS = 5_000n;
+export const RELIC_OFFLINE_TX_FEE_LAMPORTS =
+  SOLANA_BASE_SIGNATURE_FEE_LAMPORTS +
+  BigInt(Math.ceil((RELIC_COMPUTE_UNIT_LIMIT * DEFAULT_PRIORITY_MICRO_LAMPORTS) / 1_000_000));
+
+export function getDeterministicTxFeeLamports(
+  units = RELIC_COMPUTE_UNIT_LIMIT,
+  microLamports = DEFAULT_PRIORITY_MICRO_LAMPORTS,
+  signerCount = 1
+) {
+  const priorityLamports = BigInt(Math.ceil((Math.max(0, units) * Math.max(0, microLamports)) / 1_000_000));
+  return BigInt(Math.max(1, signerCount)) * SOLANA_BASE_SIGNATURE_FEE_LAMPORTS + priorityLamports;
+}
 
 export function buildPriorityFeeInstructions({
   units = RELIC_COMPUTE_UNIT_LIMIT,
