@@ -80,6 +80,12 @@ import {
 import { copyTextSafe } from '@/lib/clipboard';
 import { flushActivityQueue, trackActivity } from '@/lib/activity-tracker';
 import { formatShortError } from '@/lib/error-toast';
+import {
+  fetchLiveSolPrice,
+  formatSpotUsdPrice,
+  formatUsdEstimate,
+  getCachedSolPrice,
+} from '@/lib/sol-price';
 import { type CenterModalState, CenterTxModal } from './CenterTxModal';
 import { ObsidianRelicStone } from './ObsidianRelicStone';
 import {
@@ -348,6 +354,14 @@ export function MobileWalletExperience() {
   const [vaultSolLamports, setVaultSolLamports] = useState<bigint>(0n);
   const [hasLoadedBalances, setHasLoadedBalances] = useState(false);
   const [hasDurableNonce, setHasDurableNonce] = useState(false);
+  const [solUsdPrice, setSolUsdPrice] = useState<number | null>(null);
+
+  const refreshSolPrice = useCallback(async () => {
+    const snap = await fetchLiveSolPrice();
+    if (snap?.usd) {
+      setSolUsdPrice(snap.usd);
+    }
+  }, []);
 
   useEffect(() => {
     setMounted(true);
@@ -407,6 +421,11 @@ export function MobileWalletExperience() {
     };
 
     loadCachedState();
+    const cachedSpot = getCachedSolPrice();
+    if (cachedSpot?.usd) {
+      setSolUsdPrice(cachedSpot.usd);
+    }
+    void refreshSolPrice();
     hydrateLocalDatabase().then(() => {
       loadCachedState();
     });
@@ -459,6 +478,7 @@ export function MobileWalletExperience() {
 
     void flushRelicOutbox();
     void flushActivityQueue();
+    void refreshSolPrice();
     syncIncomingRelicsFromServer(wallet.address, wallet.vaultAddress).then(
       ({ inbox: updatedInbox, sent: updatedSent, newlyArrived }) => {
         setInbox(updatedInbox);
@@ -548,6 +568,19 @@ export function MobileWalletExperience() {
       document.removeEventListener('visibilitychange', onFocusOrVisible);
     };
   }, [unlocked, screen, isOnline, refreshLiveState]);
+
+  useEffect(() => {
+    if (!unlocked || !isOnline) return;
+    if (screen === 'send' || screen === 'receive' || screen === 'balance' || screen === 'lock') {
+      void refreshSolPrice();
+    }
+  }, [unlocked, isOnline, screen, refreshSolPrice]);
+
+  useEffect(() => {
+    if ((pendingSignature || txModal) && isOnline) {
+      void refreshSolPrice();
+    }
+  }, [pendingSignature, txModal, isOnline, refreshSolPrice]);
 
   useEffect(() => {
     if (!showRecipientDropdown) return;
@@ -1343,6 +1376,17 @@ export function MobileWalletExperience() {
     0n
   );
   const pendingActiveText = formatAssetDisplay(pendingActiveUnits, 'SOL');
+  const totalUsdText = formatUsdEstimate(mainSolLamports + vaultSolLamports, solUsdPrice, {
+    withTilde: true,
+  });
+  const mainUsdText = formatUsdEstimate(mainSolLamports, solUsdPrice, { withTilde: true });
+  const vaultUsdText = formatUsdEstimate(vaultSolLamports, solUsdPrice, { withTilde: true });
+  const pendingUsdText = formatUsdEstimate(pendingActiveUnits, solUsdPrice, { withTilde: true });
+  const sendAmountUsd = formatUsdEstimate(amountInput, solUsdPrice, { withTilde: true });
+  const lockAmountUsd = formatUsdEstimate(lockTab === 'lock' ? lockAmt : unlockAmt, solUsdPrice, {
+    withTilde: true,
+  });
+  const spotPriceText = formatSpotUsdPrice(solUsdPrice);
 
   const effectiveSeries =
     balanceHistory.length >= 2
@@ -1484,6 +1528,7 @@ export function MobileWalletExperience() {
           <TopErrorToast message={topError} onClose={() => setTopError(null)} />
           <SignTxModal
             preview={pendingSignature?.preview || null}
+            solUsdPrice={solUsdPrice}
             busy={signConfirmBusy}
             onCancel={() => {
               if (signConfirmBusy) return;
@@ -1504,7 +1549,7 @@ export function MobileWalletExperience() {
               }
             }}
           />
-          <CenterTxModal modal={txModal} onClose={() => setTxModal(null)} />
+          <CenterTxModal modal={txModal} solUsdPrice={solUsdPrice} onClose={() => setTxModal(null)} />
 
           <main
             className="relative flex h-dvh w-full flex-col overflow-hidden text-[#14100e]"
@@ -1675,10 +1720,18 @@ export function MobileWalletExperience() {
 
                         <div
                           id="home-total-balance"
-                          className="mt-2 flex items-center gap-1.5 text-[2.05rem] font-bold leading-none tracking-[-0.04em] tabular-nums text-[#14100e]"
+                          className="mt-2 flex flex-wrap items-baseline gap-x-1.5 gap-y-0.5 leading-none tracking-[-0.04em] tabular-nums text-[#14100e]"
                         >
-                          <SolSymbol className="h-6 w-6 shrink-0 text-[#593a29]" />
-                          <span>{totalSolText}</span>
+                          <SolSymbol className="h-6 w-6 shrink-0 self-center text-[#593a29]" />
+                          <span className="text-[2.05rem] font-bold">{totalSolText}</span>
+                          {totalUsdText && (
+                            <span
+                              id="home-total-usd"
+                              className="text-[12.5px] font-medium tracking-normal text-[#7c6a5e]"
+                            >
+                              {totalUsdText}
+                            </span>
+                          )}
                         </div>
 
                         <button
@@ -1874,9 +1927,17 @@ export function MobileWalletExperience() {
                     </header>
 
                     <div className="mt-5 text-center">
-                      <div className="inline-flex items-center justify-center gap-2 text-[2.3rem] font-bold leading-none tracking-[-0.04em] tabular-nums text-[#14100e]">
-                        <SolSymbol className="h-7 w-7 text-[#593a29]" />
-                        <span>{totalSolText}</span>
+                      <div className="inline-flex flex-wrap items-baseline justify-center gap-x-2 gap-y-0.5 leading-none tracking-[-0.04em] tabular-nums text-[#14100e]">
+                        <SolSymbol className="h-7 w-7 self-center text-[#593a29]" />
+                        <span className="text-[2.3rem] font-bold">{totalSolText}</span>
+                        {totalUsdText && (
+                          <span
+                            id="balance-detail-usd"
+                            className="text-[13.5px] font-medium tracking-normal text-[#7c6a5e]"
+                          >
+                            {totalUsdText}
+                          </span>
+                        )}
                       </div>
                       <div className="mt-2 flex justify-center">
                         <span className="inline-flex items-center gap-1 rounded-full bg-[#eed8b8] px-3 py-0.5 text-[11px] font-semibold text-[#5c3d2c]">
@@ -2004,7 +2065,13 @@ export function MobileWalletExperience() {
                           }}
                         >
                           <SolSymbol className="h-2.5 w-2.5" />
-                          <span>{hoveredPoint.val.toFixed(3)}</span>
+                          <span>
+                            {hoveredPoint.val.toFixed(3)}
+                            {(() => {
+                              const u = formatUsdEstimate(hoveredPoint.val, solUsdPrice, { withTilde: true });
+                              return u ? ` · ${u}` : '';
+                            })()}
+                          </span>
                         </span>
                       )}
 
@@ -2043,9 +2110,12 @@ export function MobileWalletExperience() {
                             <div className="text-[11px] text-[#8d7d71]">Ready to send or lock</div>
                           </div>
                         </div>
-                        <div className="inline-flex items-center gap-1 text-[14px] font-bold tabular-nums">
-                          <SolSymbol className="h-3.5 w-3.5 text-[#593a29]" />
+                        <div className="inline-flex items-baseline gap-1.5 text-[14px] font-bold tabular-nums">
+                          <SolSymbol className="h-3.5 w-3.5 self-center text-[#593a29]" />
                           <span>{mainSolText}</span>
+                          {mainUsdText && (
+                            <span className="text-[11px] font-medium text-[#7c6a5e]">{mainUsdText}</span>
+                          )}
                         </div>
                       </button>
 
@@ -2066,9 +2136,12 @@ export function MobileWalletExperience() {
                             <div className="text-[11px] text-[#8d7d71]">Tap to lock or unlock</div>
                           </div>
                         </div>
-                        <div className="inline-flex items-center gap-1 text-[14px] font-bold tabular-nums text-[#593a29]">
-                          <SolSymbol className="h-3.5 w-3.5" />
+                        <div className="inline-flex items-baseline gap-1.5 text-[14px] font-bold tabular-nums text-[#593a29]">
+                          <SolSymbol className="h-3.5 w-3.5 self-center" />
                           <span>{vaultSolText}</span>
+                          {vaultUsdText && (
+                            <span className="text-[11px] font-medium text-[#7c6a5e]">{vaultUsdText}</span>
+                          )}
                         </div>
                       </button>
 
@@ -2086,9 +2159,12 @@ export function MobileWalletExperience() {
                             <div className="text-[11px] text-[#8d7d71]">Ready to open &amp; claim</div>
                           </div>
                         </div>
-                        <div className="inline-flex items-center gap-1 text-[14px] font-bold tabular-nums">
+                        <div className="inline-flex items-baseline gap-1.5 text-[14px] font-bold tabular-nums">
                           <span>+{pendingActiveText}</span>
-                          <SolSymbol className="h-3.5 w-3.5 text-[#593a29]" />
+                          <SolSymbol className="h-3.5 w-3.5 self-center text-[#593a29]" />
+                          {pendingUsdText && pendingActiveUnits > 0n && (
+                            <span className="text-[11px] font-medium text-[#7c6a5e]">{pendingUsdText}</span>
+                          )}
                         </div>
                       </button>
                     </div>
@@ -2116,14 +2192,22 @@ export function MobileWalletExperience() {
 
                       {/* Frosted Amount Card */}
                       <div className="mt-4 flex items-center justify-between gap-3 rounded-[24px] border border-white/85 bg-white/70 px-5 py-4 backdrop-blur-xl">
-                        <div className="flex min-w-0 items-center gap-2">
-                          <SolSymbol className="h-6 w-6 shrink-0 text-[#593a29]" />
+                        <div className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5">
+                          <SolSymbol className="h-6 w-6 shrink-0 self-center text-[#593a29]" />
                           <span
                             id="keypad-amount-display"
                             className="truncate text-[2.1rem] font-bold leading-none tracking-[-0.04em] tabular-nums text-[#14100e]"
                           >
                             {amountInput}
                           </span>
+                          {sendAmountUsd && (
+                            <span
+                              id="send-amount-usd"
+                              className="shrink-0 text-[12.5px] font-medium tabular-nums text-[#7c6a5e]"
+                            >
+                              {sendAmountUsd}
+                            </span>
+                          )}
                         </div>
                         <button
                           type="button"
@@ -2257,22 +2341,9 @@ export function MobileWalletExperience() {
                         })()}
 
                         <div className="mt-2.5 flex items-center justify-between gap-2 px-0.5 text-[11px]">
-                          {!isOnline ? (
-                            <span
-                              id="send-mode-indicator"
-                              className="inline-flex items-center gap-1.5 rounded-full border border-[#e2d4c5] bg-[#f4ece3] px-2.5 py-0.5 text-[10.5px] font-semibold text-[#593a29]"
-                            >
-                              <svg viewBox="0 0 12 12" fill="none" className="h-2.5 w-2.5 shrink-0" aria-hidden="true">
-                                <path d="M6 1L10.5 3.6L11 8L6 11L1.5 8L2 3.6L6 1Z" fill="#593a29" />
-                                <path d="M6 1L10.5 3.6L6 5.6L2 3.6L6 1Z" fill="#9a6e54" />
-                              </svg>
-                              <span>Sending as Relic</span>
-                            </span>
-                          ) : (
-                            <span id="send-mode-indicator" className="font-medium text-[#7c6a5e]">
-                              Direct transfer
-                            </span>
-                          )}
+                          <span id="send-mode-indicator" className="font-medium text-[#7c6a5e]">
+                            {!isOnline ? 'Sending as Relic' : 'Direct transfer'}
+                          </span>
                           <span className="inline-flex items-center gap-1 font-semibold tabular-nums text-[#593a29]">
                             <span>Available:</span>
                             <SolSymbol className="h-3 w-3" />
@@ -2432,8 +2503,13 @@ export function MobileWalletExperience() {
                                   min="0.000001"
                                   value={lockAmt}
                                   onChange={(e) => setLockAmt(e.target.value)}
-                                  className="w-full bg-transparent text-[18px] font-bold tabular-nums text-[#14100e] outline-none"
+                                  className="min-w-0 flex-1 bg-transparent text-[18px] font-bold tabular-nums text-[#14100e] outline-none"
                                 />
+                                {lockAmountUsd && (
+                                  <span className="shrink-0 text-[11.5px] font-medium tabular-nums text-[#7c6a5e]">
+                                    {lockAmountUsd}
+                                  </span>
+                                )}
                                 <button
                                   type="button"
                                   onClick={() => {
@@ -2481,8 +2557,13 @@ export function MobileWalletExperience() {
                                   min="0.000001"
                                   value={unlockAmt}
                                   onChange={(e) => setUnlockAmt(e.target.value)}
-                                  className="w-full bg-transparent text-[18px] font-bold tabular-nums text-[#14100e] outline-none"
+                                  className="min-w-0 flex-1 bg-transparent text-[18px] font-bold tabular-nums text-[#14100e] outline-none"
                                 />
+                                {lockAmountUsd && (
+                                  <span className="shrink-0 text-[11.5px] font-medium tabular-nums text-[#7c6a5e]">
+                                    {lockAmountUsd}
+                                  </span>
+                                )}
                                 <button
                                   type="button"
                                   onClick={() => {
@@ -2546,7 +2627,15 @@ export function MobileWalletExperience() {
                             </div>
                             <div>
                               <div className="text-[13px] font-bold text-[#14100e]">@{username}</div>
-                              <div className="text-[11px] text-[#7c6a5e]">{NETWORK_LABEL} · SOL</div>
+                              <div className="text-[11px] text-[#7c6a5e]">
+                                {NETWORK_LABEL} · SOL
+                                {spotPriceText && (
+                                  <span id="receive-spot-usd" className="font-medium text-[#593a29]">
+                                    {' '}
+                                    · {spotPriceText}
+                                  </span>
+                                )}
+                              </div>
                             </div>
                           </div>
                           <span className="rounded-full bg-[#eed8b8] px-2.5 py-0.5 text-[10px] font-semibold text-[#5c3d2c]">
@@ -2563,8 +2652,19 @@ export function MobileWalletExperience() {
                             id="receive-full-address"
                             className="mt-4 rounded-[18px] border border-[#e6ded4] bg-[#faf8f5] p-3.5 text-left"
                           >
-                            <div className="text-[10.5px] font-semibold uppercase tracking-wider text-[#8d7d71]">
-                              Solana Wallet Address
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="text-[10.5px] font-semibold uppercase tracking-wider text-[#8d7d71]">
+                                Solana Wallet Address
+                              </span>
+                              <span
+                                id="receive-balance-usd"
+                                className="inline-flex items-baseline gap-1 text-[11px] font-semibold tabular-nums text-[#593a29]"
+                              >
+                                <span>{mainSolText} SOL</span>
+                                {mainUsdText && (
+                                  <span className="font-medium text-[#7c6a5e]">{mainUsdText}</span>
+                                )}
+                              </span>
                             </div>
                             <div className="mt-1 break-all font-mono-code text-[12px] leading-relaxed text-[#14100e]">
                               {wallet?.address || ''}

@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 import { copyTextSafe } from '@/lib/clipboard';
 import { trackActivity } from '@/lib/activity-tracker';
 import { formatShortError } from '@/lib/error-toast';
+import { formatUsdEstimate } from '@/lib/sol-price';
 import { hasBiometricSet, verifyWalletBiometric } from '@/lib/wallet-storage';
 import {
   RelicCheckIcon,
@@ -38,6 +39,7 @@ export interface TxSignPreview {
 
 interface SignTxModalProps {
   preview: TxSignPreview | null;
+  solUsdPrice?: number | null;
   busy?: boolean;
   onCancel: () => void;
   onConfirm: () => void;
@@ -51,7 +53,13 @@ function shortVal(v: string): string {
 const ROCK_BTN_FLAT =
   'bg-gradient-to-b from-[#6e4b37] via-[#593a29] to-[#472d1f] text-[#faf8f5] border border-[#8a644d]/40 transition active:scale-[0.985]';
 
-export function SignTxModal({ preview, busy = false, onCancel, onConfirm }: SignTxModalProps) {
+export function SignTxModal({
+  preview,
+  solUsdPrice = null,
+  busy = false,
+  onCancel,
+  onConfirm,
+}: SignTxModalProps) {
   const [copiedField, setCopiedField] = useState<'hash' | 'nonce' | null>(null);
   const [verifyingBio, setVerifyingBio] = useState(false);
   const [bioError, setBioError] = useState<string | null>(null);
@@ -65,6 +73,7 @@ export function SignTxModal({ preview, busy = false, onCancel, onConfirm }: Sign
   if (!preview) return null;
 
   const isBusy = busy || verifyingBio;
+  const estUsd = formatUsdEstimate(preview.amountText, solUsdPrice, { withTilde: true });
 
   const copyField = async (key: 'hash' | 'nonce', val: string) => {
     const ok = await copyTextSafe(val);
@@ -165,13 +174,18 @@ export function SignTxModal({ preview, busy = false, onCancel, onConfirm }: Sign
         {/* Balance Impact */}
         <div className="mt-3.5 rounded-[18px] border border-[#e8dfd5] bg-white px-4 py-3">
           <span className="text-[11px] font-medium text-[#7c6a5e]">Estimated Change</span>
-          <div className="mt-1.5 flex items-center gap-1.5 text-[1.4rem] font-bold leading-none tracking-[-0.03em] tabular-nums">
-            <SolSymbol className="h-5 w-5 text-[#593a29]" />
-            <span>
+          <div className="mt-1.5 flex flex-wrap items-baseline gap-x-1.5 gap-y-0.5 leading-none tracking-[-0.03em] tabular-nums">
+            <SolSymbol className="h-5 w-5 self-center text-[#593a29]" />
+            <span className="text-[1.4rem] font-bold">
               {preview.directionSign}
               {preview.amountText}
             </span>
             <span className="text-[12px] font-semibold text-[#7c6a5e]">SOL</span>
+            {estUsd && (
+              <span id="sign-tx-usd" className="text-[12px] font-medium text-[#7c6a5e]">
+                {estUsd}
+              </span>
+            )}
           </div>
         </div>
 

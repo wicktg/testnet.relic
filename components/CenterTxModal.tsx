@@ -3,6 +3,7 @@
 import { useState } from 'react';
 import { type RelicAsset, getExplorerTxUrl } from '@shared/relic.mjs';
 import { copyTextSafe } from '@/lib/clipboard';
+import { formatUsdEstimate } from '@/lib/sol-price';
 import { ObsidianRelicStone } from './ObsidianRelicStone';
 import {
   AssetSymbol,
@@ -32,6 +33,7 @@ export interface CenterModalState {
 
 interface CenterTxModalProps {
   modal: CenterModalState | null;
+  solUsdPrice?: number | null;
   onClose: () => void;
 }
 
@@ -43,13 +45,16 @@ function shortSig(sig: string): string {
   return `${sig.slice(0, 8)}...${sig.slice(-6)}`;
 }
 
-export function CenterTxModal({ modal, onClose }: CenterTxModalProps) {
+export function CenterTxModal({ modal, solUsdPrice = null, onClose }: CenterTxModalProps) {
   const [copiedTx, setCopiedTx] = useState(false);
 
   if (!modal) return null;
 
   const isPending = modal.status === 'pending';
   const activeAsset: RelicAsset = modal.asset || 'SOL';
+  const estUsd = modal.amountText
+    ? formatUsdEstimate(modal.amountText, solUsdPrice, { withTilde: true })
+    : null;
 
   const handleCopyTx = async () => {
     if (!modal.txSignature) return;
@@ -112,10 +117,15 @@ export function CenterTxModal({ modal, onClose }: CenterTxModalProps) {
           </h3>
 
           {modal.amountText && (
-            <div className="mt-1.5 inline-flex items-center justify-center gap-1.5 text-[1.28rem] font-bold leading-none tracking-[-0.02em] tabular-nums text-[#14100e]">
-              <AssetSymbol asset={activeAsset} className="h-4.5 w-4.5 text-[#593a29]" />
-              <span>{modal.amountText}</span>
+            <div className="mt-1.5 inline-flex flex-wrap items-baseline justify-center gap-x-1.5 gap-y-0.5 leading-none tracking-[-0.02em] tabular-nums text-[#14100e]">
+              <AssetSymbol asset={activeAsset} className="h-4.5 w-4.5 self-center text-[#593a29]" />
+              <span className="text-[1.28rem] font-bold">{modal.amountText}</span>
               <span className="text-[11.5px] font-semibold text-[#7c6a5e]">{activeAsset}</span>
+              {estUsd && (
+                <span id="center-tx-usd" className="text-[11.5px] font-medium text-[#7c6a5e]">
+                  {estUsd}
+                </span>
+              )}
             </div>
           )}
 
