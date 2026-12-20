@@ -114,6 +114,29 @@ export interface WalletTxHistoryEntry {
   txSignature?: string;
 }
 
+const RETIRED_RELIC_IDS = new Set([
+  'GzeqrHgMyZAqktvSHrP3PbicQxtJEHqEL2UkJhdADGEw:1797777401224',
+]);
+
+function isRetiredRelicEntry(item: {
+  id?: string;
+  relicName?: string;
+  relicNumber?: number;
+  payload?: SolanaRelicPayload;
+} | null | undefined): boolean {
+  if (!item) return false;
+  const derivedId =
+    item.payload?.relic?.vault && item.payload?.relic?.nonce
+      ? `${item.payload.relic.vault}:${item.payload.relic.nonce}`
+      : '';
+  return Boolean(
+    (item.id && RETIRED_RELIC_IDS.has(item.id)) ||
+      (derivedId && RETIRED_RELIC_IDS.has(derivedId)) ||
+      item.relicName === 'Relic#1911' ||
+      item.relicNumber === 1911
+  );
+}
+
 const KEYS = {
   secretKey: 'relic:sol:secret_key:v2',
   mnemonic: 'relic:sol:mnemonic:v2',
@@ -712,14 +735,15 @@ export function saveSeenNoncesSet(set: Set<string>): void {
 }
 
 export function getInbox(): InboxEntry[] {
-  return readJson<InboxEntry[]>(KEYS.inbox, []);
+  return readJson<InboxEntry[]>(KEYS.inbox, []).filter((item) => !isRetiredRelicEntry(item));
 }
 
 export function saveInbox(list: InboxEntry[]): void {
-  writeJson(KEYS.inbox, list);
+  const clean = list.filter((item) => !isRetiredRelicEntry(item));
+  writeJson(KEYS.inbox, clean);
   void dbReplaceStore(
     'inbox',
-    list.map((item, idx) => ({
+    clean.map((item, idx) => ({
       ...item,
       id: item.id || `${item.payload.fingerprint}-${item.acceptedAt}-${idx}`,
     }))
@@ -727,7 +751,7 @@ export function saveInbox(list: InboxEntry[]): void {
 }
 
 export function getSentRelics(): SentEntry[] {
-  return readJson<SentEntry[]>(KEYS.sent, []);
+  return readJson<SentEntry[]>(KEYS.sent, []).filter((item) => !isRetiredRelicEntry(item));
 }
 
 export function getRecentRecipients(): RecentRecipientEntry[] {
@@ -770,7 +794,7 @@ export function recordRecentRecipient(address: string, username?: string): Recen
 }
 
 export function saveSentRelics(list: SentEntry[]): void {
-  const trimmed = list.slice(0, 30);
+  const trimmed = list.filter((item) => !isRetiredRelicEntry(item)).slice(0, 30);
   writeJson(KEYS.sent, trimmed);
   void dbReplaceStore(
     'sent_relics',
@@ -978,7 +1002,15 @@ export async function syncRelicSendAndOutbox(entry: SentEntry): Promise<void> {
 }
 
 export async function flushRelicOutbox(): Promise<void> {
-  const queue = readJson<SentEntry[]>(KEYS.outbox, []);
+  const rawQueue = readJson<SentEntry[]>(KEYS.outbox, []);
+  const queue = rawQueue.filter((item) => !isRetiredRelicEntry(item));
+  if (queue.length !== rawQueue.length) {
+    writeJson(KEYS.outbox, queue);
+    void dbReplaceStore(
+      'outbox',
+      queue.map((item) => ({ ...item })) as unknown as Record<string, unknown>[]
+    );
+  }
   if (queue.length === 0) return;
 
   const remaining: SentEntry[] = [];
@@ -1147,7 +1179,12 @@ export async function syncIncomingRelicsFromServer(
     const newlyClaimedSent: SentEntry[] = [];
     let sentChanged = false;
 
+    const outboxIds = new Set(readJson<SentEntry[]>(KEYS.outbox, []).map((q) => q.id));
     for (const s of localSent) {
+      if (isRetiredRelicEntry(s)) {
+        sentChanged = true;
+        continue;
+      }
       const id = s.id || `${s.payload.relic.vault}:${s.payload.relic.nonce}`;
       const fp = s.payload?.fingerprint || '';
       const remoteMatch = remoteOutgoingMap.get(id) || (fp ? remoteOutgoingMap.get(fp) : undefined);
@@ -1176,19 +1213,20 @@ export async function syncIncomingRelicsFromServer(
       } else {
         const exp = Number(s.payload.relic.expiry || '0');
         const onServerList = remoteOutgoingSet.has(id);
+        const queuedInOutbox = outboxIds.has(id);
         if (onServerList && !s.syncedToServer) {
           updatedSentMap.set(id, { ...s, syncedToServer: true });
           sentChanged = true;
         } else if (
           data.storageMode !== 'ephemeral' &&
-          s.syncedToServer &&
-          s.status !== 'claimed'
+          s.status !== 'claimed' &&
+          (s.syncedToServer || !queuedInOutbox)
         ) {
-          // Server entry was explicitly cleared/deleted; prune locally rather than re-uploading
+          // Prune locally if removed/cleared from authoritative backend and not waiting in offline outbox
           sentChanged = true;
         } else {
           updatedSentMap.set(id, s);
-          if (s.status !== 'claimed' && exp > nowSec && !onServerList && !s.syncedToServer) {
+          if (queuedInOutbox && s.status !== 'claimed' && exp > nowSec && !onServerList) {
             void fetch('/api/network', {
               method: 'POST',
               cache: 'no-store',
@@ -1214,7 +1252,7 @@ export async function syncIncomingRelicsFromServer(
     }
 
     for (const ro of remoteOutgoing) {
-      if (!ro.payload?.relic) continue;
+      if (!ro.payload?.relic || isRetiredRelicEntry(ro)) continue;
       const key =
         ro.payload.relic.vault && ro.payload.relic.nonce
           ? `${ro.payload.relic.vault}:${ro.payload.relic.nonce}`
@@ -1254,7 +1292,7 @@ export async function syncIncomingRelicsFromServer(
       }
     }
 
-    const remote = data.incoming || [];
+    const remote = (data.incoming || []).filter((r) => !isRetiredRelicEntry(r));
     const remoteById = new Map(remote.map((r) => [r.id, r]));
     const remoteByFp = new Map(
       remote.filter((r) => r.payload?.fingerprint).map((r) => [r.payload.fingerprint, r])

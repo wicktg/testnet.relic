@@ -527,6 +527,22 @@ export async function upsertDirectoryUser(
   return { ok: true, username, address: normalizedAddr };
 }
 
+const RETIRED_RELIC_IDS = new Set([
+  'GzeqrHgMyZAqktvSHrP3PbicQxtJEHqEL2UkJhdADGEw:1797777401224',
+]);
+
+function isRetiredRelicRecord(item: {
+  id?: string;
+  relicName?: string;
+  relicNumber?: number;
+}): boolean {
+  return Boolean(
+    (item.id && RETIRED_RELIC_IDS.has(item.id)) ||
+      item.relicName === 'Relic#1911' ||
+      item.relicNumber === 1911
+  );
+}
+
 export async function listRelics(filters?: {
   receiver?: string;
   sender?: string;
@@ -562,7 +578,9 @@ export async function listRelics(filters?: {
     ]);
 
     return {
-      relics: (rows || []).map((r) => mapSupabaseRelicRow(r as Record<string, unknown>)),
+      relics: (rows || [])
+        .map((r) => mapSupabaseRelicRow(r as Record<string, unknown>))
+        .filter((r) => !isRetiredRelicRecord(r)),
       lastRelicNumber: Number(maxRow?.relic_number || 0),
     };
   }
@@ -583,6 +601,7 @@ export async function listRelics(filters?: {
       }
     }
     list.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+    list = list.filter((r) => !isRetiredRelicRecord(r));
     if (receiverNorm) {
       list = list.filter((r) => r.receiver === receiverNorm);
     }
@@ -597,7 +616,7 @@ export async function listRelics(filters?: {
   }
 
   const store = readLocalFallbackStore();
-  let list = store.relics;
+  let list = store.relics.filter((r) => !isRetiredRelicRecord(r));
   if (receiverNorm) {
     list = list.filter((r) => r.receiver === receiverNorm);
   }
@@ -645,6 +664,9 @@ export async function saveRelayedRelic(
   }
 
   const num = typeof body.relicNumber === 'number' ? body.relicNumber : Date.now() % 9000;
+  if (isRetiredRelicRecord({ id: entryId, relicName: body.relicName, relicNumber: num })) {
+    return { ok: true };
+  }
   const entry: RelayedRelic = {
     id: entryId,
     relicName: body.relicName,
