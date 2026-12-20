@@ -4,6 +4,7 @@ import { Keypair, LAMPORTS_PER_SOL, PublicKey, SystemProgram, Transaction } from
 import bs58 from 'bs58';
 import {
   SOLANA_CLUSTER,
+  confirmTransactionHttp,
   createVaultDurableNonceAccount,
   createWalletRecord,
   fetchDurableNonceState,
@@ -143,7 +144,7 @@ async function main() {
     }
     const conn = getSolanaConnection(flags.rpc || getServerSolanaRpcUrl());
     const sig = await conn.requestAirdrop(new PublicKey(w.address), Math.round(amountSol * LAMPORTS_PER_SOL));
-    await conn.confirmTransaction(sig, 'confirmed');
+    await confirmTransactionHttp(conn, sig);
     console.log(JSON.stringify({ ok: true, tx: sig, explorer: getExplorerTxUrl(sig) }, null, 2));
     return;
   }
@@ -169,8 +170,8 @@ async function main() {
     tx.recentBlockhash = latest.blockhash;
     tx.feePayer = mainKp.publicKey;
     tx.sign(mainKp);
-    const sig = await conn.sendRawTransaction(tx.serialize());
-    await conn.confirmTransaction({ signature: sig, blockhash: latest.blockhash, lastValidBlockHeight: latest.lastValidBlockHeight }, 'confirmed');
+    const sig = await conn.sendRawTransaction(tx.serialize(), { skipPreflight: false, preflightCommitment: 'confirmed', maxRetries: 5 });
+    await confirmTransactionHttp(conn, sig, { lastValidBlockHeight: latest.lastValidBlockHeight });
 
     const nonces = loadJson(NONCES_FILE, {});
     if (!nonces[name]) {
@@ -237,8 +238,8 @@ async function main() {
     if (!check.valid) throw new Error(check.reason);
     if (!payload.durableTxBase64) throw new Error('Relic has no durableTxBase64 attached.');
     const conn = getSolanaConnection(flags.rpc || getServerSolanaRpcUrl());
-    const sig = await conn.sendRawTransaction(Buffer.from(payload.durableTxBase64, 'base64'));
-    await conn.confirmTransaction(sig, 'confirmed');
+    const sig = await conn.sendRawTransaction(Buffer.from(payload.durableTxBase64, 'base64'), { skipPreflight: false, preflightCommitment: 'confirmed', maxRetries: 5 });
+    await confirmTransactionHttp(conn, sig);
     console.log(JSON.stringify({ ok: true, fingerprint: payload.fingerprint, tx: sig, explorer: getExplorerTxUrl(sig) }, null, 2));
     return;
   }

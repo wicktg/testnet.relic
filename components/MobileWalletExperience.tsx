@@ -25,6 +25,7 @@ import {
   SOLANA_CLUSTER,
   computeRelicDigestHex,
   computeTransactionDigestHex,
+  confirmTransactionHttp,
   createVaultDurableNonceAccount,
   fetchDurableNonceState,
   fetchSolanaWalletBalances,
@@ -863,11 +864,14 @@ export function MobileWalletExperience() {
           });
           try {
             tx.sign(wallet.mainKeypair);
-            const sig = await conn.sendRawTransaction(tx.serialize());
-            await conn.confirmTransaction(
-              { signature: sig, blockhash: latest.blockhash, lastValidBlockHeight: latest.lastValidBlockHeight },
-              'confirmed'
-            );
+            const sig = await conn.sendRawTransaction(tx.serialize(), {
+              skipPreflight: false,
+              preflightCommitment: 'confirmed',
+              maxRetries: 5,
+            });
+            const conf = await confirmTransactionHttp(conn, sig, {
+              lastValidBlockHeight: latest.lastValidBlockHeight,
+            });
 
             setRecentRecipients(recordRecentRecipient(targetAddr!, resolvedRecipient.username));
             setShowRecipientDropdown(false);
@@ -885,7 +889,10 @@ export function MobileWalletExperience() {
               asset: 'SOL',
               amountText: amountInput,
               recipientLabel: targetLabel,
-              subtitle: `Confirmed on ${NETWORK_LABEL}.`,
+              txSignature: sig,
+              confirmedSlot: conf.slot,
+              statusText: 'Confirmed',
+              subtitle: `Transaction done on ${NETWORK_LABEL}.`,
             });
             refreshLiveState();
           } catch (err) {
@@ -983,11 +990,14 @@ export function MobileWalletExperience() {
                 ? [wallet.mainKeypair]
                 : [wallet.mainKeypair, wallet.vaultKeypair];
             tx.sign(...signers);
-            const sig = await conn.sendRawTransaction(tx.serialize());
-            await conn.confirmTransaction(
-              { signature: sig, blockhash: latest.blockhash, lastValidBlockHeight: latest.lastValidBlockHeight },
-              'confirmed'
-            );
+            const sig = await conn.sendRawTransaction(tx.serialize(), {
+              skipPreflight: false,
+              preflightCommitment: 'confirmed',
+              maxRetries: 5,
+            });
+            const conf = await confirmTransactionHttp(conn, sig, {
+              lastValidBlockHeight: latest.lastValidBlockHeight,
+            });
 
             if (lockTab === 'lock' && !getVaultNonceCache()?.nonceAccountAddress) {
               try {
@@ -1027,10 +1037,13 @@ export function MobileWalletExperience() {
               title: lockTab === 'lock' ? 'Balance Locked' : 'Moved to Main Wallet',
               asset: 'SOL',
               amountText: rawAmt,
+              txSignature: sig,
+              confirmedSlot: conf.slot,
+              statusText: 'Confirmed',
               subtitle:
                 lockTab === 'lock'
-                  ? 'Ready to send Relics offline.'
-                  : 'Available in your Main Wallet.',
+                  ? 'Transaction done. Ready to send Relics offline.'
+                  : 'Transaction done. Available in your Main Wallet.',
             });
             refreshLiveState();
           } catch (err) {
@@ -1071,6 +1084,7 @@ export function MobileWalletExperience() {
     try {
       const check = await verifyRelicOffline(p, {
         expectedReceiver: wallet?.address || null,
+        minTtlSeconds: 0,
       });
       if (!check.valid) {
         throw new Error(check.reason || 'Invalid Relic');
@@ -1106,10 +1120,22 @@ export function MobileWalletExperience() {
         onCancelReset: () => setCrackStage(2),
         execute: async () => {
           setClaimingRelic(true);
+          setTxModal({
+            status: 'pending',
+            kind: 'claim',
+            title: `Claiming ${entry.relicName}`,
+            asset: 'SOL',
+            amountText: amtText,
+            subtitle: `Confirming on ${NETWORK_LABEL}...`,
+          });
           try {
             const conn = getSolanaConnection(getClientSolanaRpcUrl());
-            const sig = await conn.sendRawTransaction(txBytes);
-            await conn.confirmTransaction(sig, 'confirmed');
+            const sig = await conn.sendRawTransaction(txBytes, {
+              skipPreflight: false,
+              preflightCommitment: 'confirmed',
+              maxRetries: 5,
+            });
+            const conf = await confirmTransactionHttp(conn, sig);
 
             const updated = [...inbox];
             updated[idx] = { ...entry, status: 'claimed', claimTx: sig };
@@ -1131,10 +1157,14 @@ export function MobileWalletExperience() {
               title: 'Relic Claimed',
               asset: 'SOL',
               amountText: amtText,
-              subtitle: 'Added directly to your balance.',
+              txSignature: sig,
+              confirmedSlot: conf.slot,
+              statusText: 'Confirmed',
+              subtitle: 'Transaction done and added to your balance.',
             });
             refreshLiveState();
           } catch (err) {
+            setTxModal(null);
             setCrackStage(2);
             throw err;
           } finally {

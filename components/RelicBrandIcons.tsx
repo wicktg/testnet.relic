@@ -357,6 +357,37 @@ export function RelicCloseIcon({ className = 'h-3.5 w-3.5' }: IconProps) {
   );
 }
 
+export function RelicConfirmedSealIcon({ className = 'h-6 w-6' }: IconProps) {
+  return (
+    <svg className={className} viewBox="0 0 28 28" fill="none" aria-hidden="true">
+      <path d="M14 2.4L23.6 7.8L24.8 18.8L14 25.6L3.2 18.8L4.4 7.8L14 2.4Z" fill="#593A29" />
+      <path d="M14 2.4L14 14L4.4 7.8L14 2.4Z" fill="#8C624A" opacity="0.55" />
+      <path d="M14 14L24.8 18.8L14 25.6L14 14Z" fill="#3B2418" opacity="0.65" />
+      <path
+        d="M9.6 14.3L12.6 17.3L18.8 10.9"
+        stroke="#FAF8F5"
+        strokeWidth="2.5"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+}
+
+export function RelicExternalArrowIcon({ className = 'h-3 w-3' }: IconProps) {
+  return (
+    <svg className={className} viewBox="0 0 16 16" fill="none" aria-hidden="true">
+      <path
+        d="M4.5 11.5L11.5 4.5M11.5 4.5H6.2M11.5 4.5V9.8"
+        stroke="currentColor"
+        strokeWidth="1.9"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+}
+
 export function ActivitySentStoneIcon({ className = 'h-5 w-5' }: IconProps) {
   return (
     <svg className={className} viewBox="0 0 24 24" fill="none" aria-hidden="true">

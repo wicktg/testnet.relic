@@ -23,7 +23,22 @@ export function formatShortError(input: unknown): string {
   if (lower.includes('401') || lower.includes('verification') || lower.includes('signature required')) {
     return 'Wallet verification failed.';
   }
-  if (lower.includes('expired') || lower.includes('ttl')) return 'This Relic has already expired.';
+  if (lower.includes('failed on-chain')) {
+    return 'Transaction failed on Solana.';
+  }
+  if (
+    lower.includes('blockhash') ||
+    lower.includes('block height') ||
+    lower.includes('blockheight') ||
+    lower.includes('transactionexpired') ||
+    lower.includes('was not confirmed') ||
+    lower.includes('timed out')
+  ) {
+    return 'Transaction check timed out. Retry.';
+  }
+  if (lower.includes('relic has already expired') || lower.includes('relic expires within') || lower.includes('ttl')) {
+    return 'This Relic has already expired.';
+  }
   if (lower.includes('already') || lower.includes('replay') || lower.includes('nonce')) {
     return 'Relic already claimed or used.';
   }

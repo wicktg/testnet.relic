@@ -9,6 +9,7 @@ import {
   buildSignedDurableRelicTx,
   computeRelicDigestHex,
   computeTransactionDigestHex,
+  confirmTransactionHttp,
   deriveWalletsFromMnemonic,
   deriveWalletsFromSecretKey,
   generateNewSolanaMnemonic,
@@ -227,4 +228,24 @@ test('Mainnet cluster default, Ed25519 API auth verification, and SHA-256 tx/Rel
   });
   const relicDigest = computeRelicDigestHex(payload.relic);
   assert.match(relicDigest, /^0x[0-9a-f]{64}$/);
+
+  // Verify HTTP-only confirmation polling handles confirmed status cleanly without WebSockets
+  let statusCalls = 0;
+  const mockConn = {
+    async getSignatureStatuses() {
+      statusCalls++;
+      if (statusCalls < 2) return { value: [null] };
+      return { value: [{ confirmationStatus: 'confirmed', err: null, slot: 483777999 }] };
+    },
+    async getBlockHeight() {
+      return 100;
+    },
+  };
+  const conf = await confirmTransactionHttp(mockConn, 'mockSig123', {
+    pollIntervalMs: 10,
+    timeoutMs: 2000,
+    lastValidBlockHeight: 200,
+  });
+  assert.equal(conf.confirmed, true);
+  assert.equal(conf.slot, 483777999);
 });

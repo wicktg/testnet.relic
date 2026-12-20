@@ -524,7 +524,69 @@ export async function verifyRelicOffline(
 }
 
 export function getSolanaConnection(rpcUrl = getClientSolanaRpcUrl()) {
-  return new Connection(rpcUrl, 'confirmed');
+  return new Connection(rpcUrl, { commitment: 'confirmed' });
+}
+
+/**
+ * HTTP-only confirmation polling using getSignatureStatuses (no WebSocket ws:// dependency).
+ * Works reliably across Vercel /api/rpc proxies and Helius HTTP RPC without false expiry errors.
+ */
+export async function confirmTransactionHttp(
+  connection,
+  signature,
+  { timeoutMs = 45000, pollIntervalMs = 1100, lastValidBlockHeight = null } = {}
+) {
+  const started = Date.now();
+  while (Date.now() - started < timeoutMs) {
+    try {
+      const res = await connection.getSignatureStatuses([signature], {
+        searchTransactionHistory: true,
+      });
+      const st = res?.value?.[0];
+      if (st) {
+        if (st.err) {
+          throw new Error(`Transaction failed on-chain: ${JSON.stringify(st.err)}`);
+        }
+        if (st.confirmationStatus === 'confirmed' || st.confirmationStatus === 'finalized') {
+          return {
+            confirmed: true,
+            confirmationStatus: st.confirmationStatus,
+            slot: st.slot || null,
+          };
+        }
+      }
+      if (lastValidBlockHeight) {
+        try {
+          const height = await connection.getBlockHeight('confirmed');
+          if (height > lastValidBlockHeight + 8) {
+            // Re-check signature one final time before declaring blockhash expired
+            const finalRes = await connection.getSignatureStatuses([signature], {
+              searchTransactionHistory: true,
+            });
+            const finalSt = finalRes?.value?.[0];
+            if (finalSt && !finalSt.err && (finalSt.confirmationStatus === 'confirmed' || finalSt.confirmationStatus === 'finalized')) {
+              return {
+                confirmed: true,
+                confirmationStatus: finalSt.confirmationStatus,
+                slot: finalSt.slot || null,
+              };
+            }
+            throw new Error('Transaction blockhash timed out before confirmation.');
+          }
+        } catch (innerErr) {
+          if (innerErr instanceof Error && innerErr.message.includes('timed out')) {
+            throw innerErr;
+          }
+        }
+      }
+    } catch (err) {
+      if (err instanceof Error && (err.message.includes('failed on-chain') || err.message.includes('timed out'))) {
+        throw err;
+      }
+    }
+    await new Promise((r) => setTimeout(r, pollIntervalMs));
+  }
+  throw new Error('Transaction confirmation timed out. Check explorer.');
 }
 
 export async function fetchSolanaWalletBalances(connection, ownerAddress) {
@@ -565,11 +627,14 @@ export async function createVaultDurableNonceAccount({
   tx.recentBlockhash = latest.blockhash;
   tx.feePayer = payerKeypair.publicKey;
   tx.sign(payerKeypair, nonceKeypair);
-  const signature = await connection.sendRawTransaction(tx.serialize());
-  await connection.confirmTransaction(
-    { signature, blockhash: latest.blockhash, lastValidBlockHeight: latest.lastValidBlockHeight },
-    'confirmed'
-  );
+  const signature = await connection.sendRawTransaction(tx.serialize(), {
+    skipPreflight: false,
+    preflightCommitment: 'confirmed',
+    maxRetries: 5,
+  });
+  await confirmTransactionHttp(connection, signature, {
+    lastValidBlockHeight: latest.lastValidBlockHeight,
+  });
   const state = await fetchDurableNonceState(connection, nonceKeypair.publicKey.toBase58());
   return {
     nonceAccountAddress: nonceKeypair.publicKey.toBase58(),

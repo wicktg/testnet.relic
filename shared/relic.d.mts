@@ -123,6 +123,20 @@ export function verifyRelicOffline(
 
 export function getSolanaConnection(rpcUrl?: string): Connection;
 
+export function confirmTransactionHttp(
+  connection: Connection,
+  signature: string,
+  options?: {
+    timeoutMs?: number;
+    pollIntervalMs?: number;
+    lastValidBlockHeight?: number | null;
+  }
+): Promise<{
+  confirmed: boolean;
+  confirmationStatus: string;
+  slot: number | null;
+}>;
+
 export function fetchSolanaWalletBalances(
   connection: Connection,
   ownerAddress: string
