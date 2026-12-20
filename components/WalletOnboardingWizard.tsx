@@ -1,8 +1,7 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { type ClipboardEvent, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
-import { Check, ChevronLeft, ChevronRight, Copy, Eye, EyeOff } from 'lucide-react';
 import {
   type MnemonicDraft,
   type WalletRecord,
@@ -12,16 +11,25 @@ import {
   hasPasswordSet,
   importWalletSecret,
   normalizeUsername,
+  restoreUsernameForAddress,
   saveAndRegisterUsername,
   setWalletPassword,
   unlockWalletWithPassword,
+  validateImportSecretInput,
   validatePassword,
   validateUsername,
 } from '@/lib/wallet-storage';
 import { RelicLogo } from './RelicLogo';
 import {
+  RelicBackArrowIcon,
+  RelicCheckIcon,
+  RelicChevronRightIcon,
+  RelicCopyIcon,
+  RelicEyeClosedIcon,
+  RelicEyeOpenIcon,
   RelicKeySolidIcon,
   RelicLockIcon,
+  RelicSeedPillIcon,
   RelicShieldSolidIcon,
   UsernameVerifiedTick,
 } from './RelicBrandIcons';
@@ -36,9 +44,12 @@ type WizardStep =
   | 'phrase'
   | 'verify'
   | 'import-method'
-  | 'import-form';
+  | 'import-form'
+  | 'import-password';
 
 type ImportMethod = 'phrase' | 'privateKey';
+
+const EMPTY_SEED_WORDS = (): string[] => Array.from({ length: 12 }, () => '');
 
 const ROCK_BTN =
   'bg-gradient-to-b from-[#6e4b37] via-[#593a29] to-[#472d1f] text-[#faf8f5] border border-[#8a644d]/40 transition active:scale-[0.985]';
@@ -63,14 +74,19 @@ export function WalletOnboardingWizard({ onWalletReady, onError }: WalletOnboard
   const [createPwConfirm, setCreatePwConfirm] = useState('');
   const [showCreatePw, setShowCreatePw] = useState(false);
 
-  // Import state (Rabby-style 2-step: choose method first, then fill only that method)
+  // Import state (Rabby-style: choose method -> enter only seed pills or private key -> set new password)
   const [importMethod, setImportMethod] = useState<ImportMethod>('phrase');
-  const [importUsername, setImportUsername] = useState('');
-  const [importText, setImportText] = useState('');
+  const [seedWords, setSeedWords] = useState<string[]>(EMPTY_SEED_WORDS);
+  const [importPkText, setImportPkText] = useState('');
   const [showSecretInput, setShowSecretInput] = useState(false);
+  const [pendingImport, setPendingImport] = useState<{
+    normalizedSecret: string;
+    method: ImportMethod;
+  } | null>(null);
   const [importPw, setImportPw] = useState('');
   const [importPwConfirm, setImportPwConfirm] = useState('');
   const [showImportPw, setShowImportPw] = useState(false);
+  const seedInputRefs = useRef<Array<HTMLInputElement | null>>([]);
 
   // Phrase & verification state
   const [phraseRevealed, setPhraseRevealed] = useState(false);
@@ -108,9 +124,10 @@ export function WalletOnboardingWizard({ onWalletReady, onError }: WalletOnboard
   };
 
   const openImportMethodPicker = () => {
-    setImportUsername('');
-    setImportText('');
+    setSeedWords(EMPTY_SEED_WORDS());
+    setImportPkText('');
     setShowSecretInput(false);
+    setPendingImport(null);
     setImportPw('');
     setImportPwConfirm('');
     setShowImportPw(false);
@@ -119,9 +136,65 @@ export function WalletOnboardingWizard({ onWalletReady, onError }: WalletOnboard
 
   const selectImportMethod = (method: ImportMethod) => {
     setImportMethod(method);
-    setImportText('');
+    setSeedWords(EMPTY_SEED_WORDS());
+    setImportPkText('');
     setShowSecretInput(false);
+    setPendingImport(null);
     setStep('import-form');
+  };
+
+  const applyDistributedWords = (rawText: string, startIndex: number) => {
+    const tokens = rawText
+      .replace(/\b\d+\s*[.):-]\s*/g, ' ')
+      .split(/[\s,;]+/)
+      .map((w) => w.trim().toLowerCase().replace(/[^a-z]/g, ''))
+      .filter(Boolean);
+
+    if (tokens.length <= 1) {
+      return false;
+    }
+
+    const next = [...seedWords];
+    const origin = tokens.length >= 12 ? 0 : startIndex;
+    for (let i = 0; i < tokens.length && origin + i < 12; i++) {
+      next[origin + i] = tokens[i];
+    }
+    setSeedWords(next);
+
+    const focusIdx = Math.min(11, origin + tokens.length);
+    setTimeout(() => {
+      seedInputRefs.current[focusIdx]?.focus();
+    }, 0);
+    return true;
+  };
+
+  const handleSeedPillPaste = (idx: number, e: ClipboardEvent<HTMLInputElement>) => {
+    const pasted = e.clipboardData?.getData('text') || '';
+    if (applyDistributedWords(pasted, idx)) {
+      e.preventDefault();
+    }
+  };
+
+  const handleSeedPillChange = (idx: number, raw: string) => {
+    if (/\s/.test(raw)) {
+      const cleaned = raw.trim();
+      if (applyDistributedWords(cleaned, idx)) {
+        return;
+      }
+      // Single word followed by space: set clean word and advance to next pill
+      const single = cleaned.toLowerCase().replace(/[^a-z]/g, '');
+      const next = [...seedWords];
+      next[idx] = single;
+      setSeedWords(next);
+      if (single && idx < 11) {
+        seedInputRefs.current[idx + 1]?.focus();
+      }
+      return;
+    }
+
+    const next = [...seedWords];
+    next[idx] = raw.toLowerCase().replace(/[^a-z]/g, '');
+    setSeedWords(next);
   };
 
   const handleUsernameContinue = async () => {
@@ -193,13 +266,31 @@ export function WalletOnboardingWizard({ onWalletReady, onError }: WalletOnboard
     }
   };
 
-  const handleImportSubmit = async () => {
-    if (submitting) return;
-    const uErr = validateUsername(importUsername);
-    if (uErr) {
-      onError(uErr);
-      return;
+  const handleImportSecretContinue = () => {
+    try {
+      const secret =
+        importMethod === 'phrase'
+          ? seedWords.map((w) => w.trim().toLowerCase()).filter(Boolean).join(' ')
+          : importPkText.trim();
+
+      if (importMethod === 'phrase' && seedWords.some((w) => !w.trim())) {
+        onError('Fill all 12 seed phrase words.');
+        return;
+      }
+
+      const validated = validateImportSecretInput(secret, importMethod);
+      setPendingImport({ normalizedSecret: validated.normalizedSecret, method: importMethod });
+      setImportPw('');
+      setImportPwConfirm('');
+      setShowImportPw(false);
+      setStep('import-password');
+    } catch (err) {
+      onError(formatShortError(err));
     }
+  };
+
+  const handleImportPasswordSubmit = async () => {
+    if (submitting || !pendingImport) return;
     const pwCheck = validatePassword(importPw);
     if (pwCheck) {
       onError(formatShortError(pwCheck));
@@ -209,15 +300,12 @@ export function WalletOnboardingWizard({ onWalletReady, onError }: WalletOnboard
       onError('Entered passwords do not match.');
       return;
     }
+
     setSubmitting(true);
     try {
-      const imported = importWalletSecret(importText, importMethod);
-      const reg = await saveAndRegisterUsername(importUsername, imported.address, imported.mainKeypair);
-      if (!reg.ok && reg.error) {
-        onError(reg.error);
-        return;
-      }
+      const imported = importWalletSecret(pendingImport.normalizedSecret, pendingImport.method);
       setWalletPassword(importPw);
+      await restoreUsernameForAddress(imported.address);
       onWalletReady(imported, 'imported');
     } catch (err) {
       onError(formatShortError(err));
@@ -235,11 +323,14 @@ export function WalletOnboardingWizard({ onWalletReady, onError }: WalletOnboard
           ? importMethod === 'phrase'
             ? 'Seed Phrase'
             : 'Private Key'
-          : `Step ${step === 'username' ? 1 : step === 'password' ? 2 : step === 'phrase' ? 3 : 4} of 4`;
+          : step === 'import-password'
+            ? 'Set Password'
+            : `Step ${step === 'username' ? 1 : step === 'password' ? 2 : step === 'phrase' ? 3 : 4} of 4`;
 
   const handleTopBack = () => {
     if (step === 'import-method' || step === 'username') setStep('welcome');
     else if (step === 'import-form') setStep('import-method');
+    else if (step === 'import-password') setStep('import-form');
     else if (step === 'password') setStep('username');
     else if (step === 'phrase') setStep('password');
     else if (step === 'verify') setStep('phrase');
@@ -253,7 +344,7 @@ export function WalletOnboardingWizard({ onWalletReady, onError }: WalletOnboard
           aria-label="Back to overview"
           className="flex h-9 w-9 items-center justify-center rounded-full border border-white/80 bg-white/75 text-[#4a3022] backdrop-blur-md"
         >
-          <ChevronLeft className="h-4 w-4" />
+          <RelicBackArrowIcon className="h-4 w-4" />
         </Link>
       ) : (
         <button
@@ -263,7 +354,7 @@ export function WalletOnboardingWizard({ onWalletReady, onError }: WalletOnboard
           onClick={handleTopBack}
           className="flex h-9 w-9 items-center justify-center rounded-full border border-white/80 bg-white/75 text-[#4a3022] backdrop-blur-md"
         >
-          <ChevronLeft className="h-4 w-4" />
+          <RelicBackArrowIcon className="h-4 w-4" />
         </button>
       )}
       <span className="text-[13.5px] font-semibold text-[#52463e]">{headerTitle}</span>
@@ -318,7 +409,7 @@ export function WalletOnboardingWizard({ onWalletReady, onError }: WalletOnboard
                   onClick={() => setUnlockShow((v) => !v)}
                   className="absolute right-3 top-1/2 -translate-y-1/2 text-[#7c6a5e]"
                 >
-                  {unlockShow ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                  {unlockShow ? <RelicEyeClosedIcon className="h-4 w-4" /> : <RelicEyeOpenIcon className="h-4 w-4" />}
                 </button>
               </div>
             </label>
@@ -423,7 +514,7 @@ export function WalletOnboardingWizard({ onWalletReady, onError }: WalletOnboard
               >
                 <div className="flex items-center gap-3.5">
                   <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-[14px] border border-[#e6ded4] bg-[#faf8f5]">
-                    <RelicShieldSolidIcon className="h-5 w-5" />
+                    <RelicSeedPillIcon className="h-5.5 w-5.5" />
                   </div>
                   <div>
                     <div className="text-[14.5px] font-bold text-[#14100e]">Import Seed Phrase</div>
@@ -432,7 +523,7 @@ export function WalletOnboardingWizard({ onWalletReady, onError }: WalletOnboard
                     </div>
                   </div>
                 </div>
-                <ChevronRight className="h-4.5 w-4.5 shrink-0 text-[#9a887a]" />
+                <RelicChevronRightIcon className="h-5 w-5 shrink-0" />
               </button>
 
               <button
@@ -452,7 +543,7 @@ export function WalletOnboardingWizard({ onWalletReady, onError }: WalletOnboard
                     </div>
                   </div>
                 </div>
-                <ChevronRight className="h-4.5 w-4.5 shrink-0 text-[#9a887a]" />
+                <RelicChevronRightIcon className="h-5 w-5 shrink-0" />
               </button>
             </div>
           </div>
@@ -466,84 +557,154 @@ export function WalletOnboardingWizard({ onWalletReady, onError }: WalletOnboard
   }
 
   if (step === 'import-form') {
-    const uValid = !validateUsername(importUsername);
-    const pwValid = importPw.length >= 8;
-    const pwMatch = pwValid && importPw === importPwConfirm;
     const isPhrase = importMethod === 'phrase';
+    const filledWordCount = seedWords.filter((w) => w.trim().length > 0).length;
+    const canContinue = isPhrase ? filledWordCount === 12 : importPkText.trim().length > 0;
 
     return (
       <>
         {topHeader}
         <div className="flex flex-1 flex-col justify-between overflow-y-auto px-5 py-4">
           <div>
-            <h2 className="mt-1 text-[1.35rem] font-bold leading-tight tracking-[-0.03em] text-[#14100e]">
+            <div className="mb-2 inline-flex items-center gap-1.5 rounded-full bg-[#ead7be]/80 px-2.5 py-1 text-[11px] font-semibold text-[#593a29]">
+              {isPhrase ? <RelicSeedPillIcon className="h-3.5 w-3.5" /> : <RelicKeySolidIcon className="h-3.5 w-3.5" />}
+              {isPhrase ? '12-Word Phrase' : 'Private Key'}
+            </div>
+            <h2 className="mt-1 text-[1.4rem] font-bold leading-tight tracking-[-0.03em] text-[#14100e]">
               {isPhrase ? 'Enter your seed phrase' : 'Enter your private key'}
             </h2>
             <p className="mt-1.5 text-[12.5px] leading-relaxed text-[#6b5e54]">
               {isPhrase
-                ? 'Choose a username, enter your 12-word phrase, and set a password.'
-                : 'Choose a username, paste your Solana private key, and set a password.'}
+                ? 'Type or tap any pill and paste all 12 words at once.'
+                : 'Paste your Solana Base58 private key to restore your wallet.'}
             </p>
 
-            <div className="mt-3.5 space-y-3 rounded-[22px] border border-white/85 bg-white/75 p-4 backdrop-blur-md">
-              <label className="block text-[11.5px] font-semibold text-[#6b5e54]">
-                Choose username
-                <div className="mt-1 flex items-center rounded-[12px] border border-[#e6ded4] bg-white/95 px-3">
-                  <span className="font-mono-code text-[13px] font-semibold text-[#7a543e]">@</span>
-                  <input
-                    id="input-import-username"
-                    type="text"
-                    value={importUsername}
-                    onChange={(e) =>
-                      setImportUsername(e.target.value.replace(/[^a-zA-Z0-9_]/g, '').toLowerCase())
-                    }
-                    placeholder="yourname"
-                    autoComplete="off"
-                    className="w-full bg-transparent px-1.5 py-2.5 text-[13.5px] text-[#14100e] outline-none"
-                  />
-                  {uValid && <UsernameVerifiedTick className="h-4 w-4 shrink-0" />}
+            {isPhrase ? (
+              <div className="mt-4 rounded-[22px] border border-white/85 bg-white/75 p-3.5 backdrop-blur-md">
+                <div className="grid grid-cols-3 gap-2">
+                  {seedWords.map((word, idx) => (
+                    <label
+                      key={idx}
+                      className="flex items-center gap-1 rounded-[12px] border border-[#e6ded4] bg-white/95 px-2 py-2 focus-within:border-[#7a543e]"
+                    >
+                      <span className="w-4 shrink-0 text-[10px] font-semibold tabular-nums text-[#9a887a]">
+                        {idx + 1}.
+                      </span>
+                      <input
+                        id={`input-seed-word-${idx}`}
+                        ref={(el) => {
+                          seedInputRefs.current[idx] = el;
+                        }}
+                        type="text"
+                        value={word}
+                        onChange={(e) => handleSeedPillChange(idx, e.target.value)}
+                        onPaste={(e) => handleSeedPillPaste(idx, e)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Backspace' && !word && idx > 0) {
+                            seedInputRefs.current[idx - 1]?.focus();
+                          } else if (e.key === 'Enter' && idx < 11) {
+                            e.preventDefault();
+                            seedInputRefs.current[idx + 1]?.focus();
+                          }
+                        }}
+                        autoComplete="off"
+                        autoCapitalize="none"
+                        spellCheck={false}
+                        placeholder="word"
+                        className="min-w-0 flex-1 bg-transparent font-mono-code text-[11.5px] font-medium text-[#14100e] outline-none placeholder:text-[#c7bbb0]"
+                      />
+                    </label>
+                  ))}
                 </div>
-              </label>
 
-              {isPhrase ? (
-                <label className="block text-[11.5px] font-semibold text-[#6b5e54]">
-                  12-word seed phrase
-                  <textarea
-                    id="input-onboard-pk"
-                    rows={2}
-                    value={importText}
-                    onChange={(e) => setImportText(e.target.value)}
-                    placeholder="word1 word2 word3 ... word12"
-                    autoComplete="off"
-                    className="mt-1.5 w-full rounded-[12px] border border-[#e6ded4] bg-white/95 px-3 py-2 font-mono-code text-[12px] text-[#14100e] outline-none focus:border-[#7a543e]"
-                  />
-                </label>
-              ) : (
+                {filledWordCount > 0 && (
+                  <div className="mt-2.5 flex items-center justify-between px-0.5 text-[11px]">
+                    <span className="font-semibold text-[#593a29]">{filledWordCount}/12 words</span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSeedWords(EMPTY_SEED_WORDS());
+                        seedInputRefs.current[0]?.focus();
+                      }}
+                      className="font-semibold text-[#7c6a5e] hover:text-[#14100e]"
+                    >
+                      Clear all
+                    </button>
+                  </div>
+                )}
+              </div>
+            ) : (
+              <div className="mt-4 rounded-[22px] border border-white/85 bg-white/75 p-4 backdrop-blur-md">
                 <label className="block text-[11.5px] font-semibold text-[#6b5e54]">
                   Solana private key
-                  <div className="relative mt-1.5">
+                  <div className="relative mt-2">
                     <input
                       id="input-onboard-pk"
                       type={showSecretInput ? 'text' : 'password'}
-                      value={importText}
-                      onChange={(e) => setImportText(e.target.value)}
+                      value={importPkText}
+                      onChange={(e) => setImportPkText(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' && canContinue) handleImportSecretContinue();
+                      }}
                       placeholder="Paste Base58 private key"
                       autoComplete="off"
-                      className="w-full rounded-[12px] border border-[#e6ded4] bg-white/95 py-2.5 pl-3 pr-9 font-mono-code text-[12.5px] text-[#14100e] outline-none focus:border-[#7a543e]"
+                      autoCapitalize="none"
+                      spellCheck={false}
+                      className="w-full rounded-[14px] border border-[#e6ded4] bg-white/95 py-3 pl-3.5 pr-10 font-mono-code text-[13px] text-[#14100e] outline-none focus:border-[#7a543e]"
                     />
                     <button
                       type="button"
+                      aria-label={showSecretInput ? 'Hide private key' : 'Show private key'}
                       onClick={() => setShowSecretInput((v) => !v)}
-                      className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[#7c6a5e]"
+                      className="absolute right-3 top-1/2 -translate-y-1/2 text-[#7c6a5e]"
                     >
-                      {showSecretInput ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                      {showSecretInput ? <RelicEyeClosedIcon className="h-4 w-4" /> : <RelicEyeOpenIcon className="h-4 w-4" />}
                     </button>
                   </div>
                 </label>
-              )}
+              </div>
+            )}
+          </div>
 
+          <div className="mt-4 pt-2">
+            <button
+              id="btn-onboard-import-next"
+              type="button"
+              disabled={!canContinue}
+              onClick={handleImportSecretContinue}
+              className={`w-full rounded-[18px] py-3.5 text-[14px] font-semibold disabled:opacity-40 ${ROCK_BTN}`}
+            >
+              {isPhrase ? 'Import Seed Phrase' : 'Import Private Key'}
+            </button>
+          </div>
+        </div>
+      </>
+    );
+  }
+
+  if (step === 'import-password') {
+    const pwValid = importPw.length >= 8;
+    const pwMatch = pwValid && importPw === importPwConfirm;
+
+    return (
+      <>
+        {topHeader}
+        <div className="flex flex-1 flex-col justify-between overflow-y-auto px-5 py-4">
+          <div>
+            <div className="mb-2 inline-flex items-center gap-1.5 rounded-full bg-[#ead7be]/80 px-2.5 py-1 text-[11px] font-semibold text-[#593a29]">
+              <RelicLockIcon className="h-3.5 w-3.5" />
+              New Password
+            </div>
+            <h2 className="mt-1 text-[1.4rem] font-bold leading-tight tracking-[-0.03em] text-[#14100e]">
+              Set a wallet password
+            </h2>
+            <p className="mt-1.5 text-[12.5px] leading-relaxed text-[#6b5e54]">
+              Create a new 8+ character password to protect this imported wallet on your device.
+            </p>
+
+            <div className="mt-4 space-y-3 rounded-[22px] border border-white/85 bg-white/75 p-4 backdrop-blur-md">
               <label className="block text-[11.5px] font-semibold text-[#6b5e54]">
-                Set password (at least 8 characters)
+                Password (at least 8 characters)
                 <div className="relative mt-1.5">
                   <input
                     id="input-import-password"
@@ -556,10 +717,11 @@ export function WalletOnboardingWizard({ onWalletReady, onError }: WalletOnboard
                   />
                   <button
                     type="button"
+                    aria-label={showImportPw ? 'Hide password' : 'Show password'}
                     onClick={() => setShowImportPw((v) => !v)}
                     className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[#7c6a5e]"
                   >
-                    {showImportPw ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                    {showImportPw ? <RelicEyeClosedIcon className="h-4 w-4" /> : <RelicEyeOpenIcon className="h-4 w-4" />}
                   </button>
                 </div>
               </label>
@@ -571,15 +733,18 @@ export function WalletOnboardingWizard({ onWalletReady, onError }: WalletOnboard
                   type={showImportPw ? 'text' : 'password'}
                   value={importPwConfirm}
                   onChange={(e) => setImportPwConfirm(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' && pwMatch) handleImportPasswordSubmit();
+                  }}
                   placeholder="Re-enter password"
                   autoComplete="new-password"
                   className="mt-1.5 w-full rounded-[12px] border border-[#e6ded4] bg-white/95 px-3 py-2.5 text-[13.5px] text-[#14100e] outline-none focus:border-[#7a543e]"
                 />
               </label>
 
-              <div className="flex items-center justify-between text-[11px]">
+              <div className="flex items-center justify-between pt-0.5 text-[11px]">
                 <span className={pwValid ? 'font-semibold text-[#593a29]' : 'text-[#7c6a5e]'}>
-                  {pwValid ? '8+ characters ready' : 'At least 8 characters'}
+                  {pwValid ? '8+ characters ready' : `${importPw.length}/8 characters`}
                 </span>
                 {importPwConfirm.length > 0 && (
                   <span className={pwMatch ? 'font-semibold text-[#593a29]' : 'text-[#a33b2e]'}>
@@ -594,11 +759,11 @@ export function WalletOnboardingWizard({ onWalletReady, onError }: WalletOnboard
             <button
               id="btn-onboard-open-submit"
               type="button"
-              disabled={submitting}
-              onClick={handleImportSubmit}
-              className={`w-full rounded-[18px] py-3.5 text-[14px] font-semibold ${ROCK_BTN}`}
+              disabled={!pwValid || !pwMatch || submitting}
+              onClick={handleImportPasswordSubmit}
+              className={`w-full rounded-[18px] py-3.5 text-[14px] font-semibold disabled:opacity-40 ${ROCK_BTN}`}
             >
-              Import &amp; Open Wallet
+              {submitting ? 'Opening Wallet...' : 'Set Password & Open Wallet'}
             </button>
           </div>
         </div>
@@ -700,7 +865,7 @@ export function WalletOnboardingWizard({ onWalletReady, onError }: WalletOnboard
                       onClick={() => setShowCreatePw((v) => !v)}
                       className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[#7c6a5e]"
                     >
-                      {showCreatePw ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                      {showCreatePw ? <RelicEyeClosedIcon className="h-4 w-4" /> : <RelicEyeOpenIcon className="h-4 w-4" />}
                     </button>
                   </div>
                 </label>
@@ -766,7 +931,7 @@ export function WalletOnboardingWizard({ onWalletReady, onError }: WalletOnboard
 
                 {!phraseRevealed && (
                   <div className="absolute inset-0 flex flex-col items-center justify-center rounded-[22px] bg-[#14100e]/65 p-4 text-center text-white backdrop-blur-[3px]">
-                    <Eye className="mb-2 h-5 w-5 text-[#e6c8b2]" />
+                    <RelicEyeOpenIcon className="mb-2 h-5 w-5 text-[#e6c8b2]" />
                     <p className="text-[12px] font-medium">Keep your screen private</p>
                     <button
                       id="btn-reveal-phrase"
@@ -786,7 +951,7 @@ export function WalletOnboardingWizard({ onWalletReady, onError }: WalletOnboard
                   onClick={() => setPhraseRevealed((v) => !v)}
                   className="inline-flex items-center gap-1.5 rounded-full bg-white/80 px-3.5 py-1.5 text-[11.5px] font-semibold text-[#14100e]"
                 >
-                  {phraseRevealed ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+                  {phraseRevealed ? <RelicEyeClosedIcon className="h-3.5 w-3.5" /> : <RelicEyeOpenIcon className="h-3.5 w-3.5" />}
                   {phraseRevealed ? 'Hide' : 'Reveal'}
                 </button>
 
@@ -803,7 +968,7 @@ export function WalletOnboardingWizard({ onWalletReady, onError }: WalletOnboard
                   }}
                   className="inline-flex items-center gap-1.5 rounded-full bg-white/80 px-3.5 py-1.5 text-[11.5px] font-semibold text-[#593a29]"
                 >
-                  {copiedPhrase ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+                  {copiedPhrase ? <RelicCheckIcon className="h-3.5 w-3.5" /> : <RelicCopyIcon className="h-3.5 w-3.5" />}
                   {copiedPhrase ? 'Copied 12 Words' : 'Copy Phrase'}
                 </button>
               </div>

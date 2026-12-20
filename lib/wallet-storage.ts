@@ -271,6 +271,70 @@ export function commitCreatedWallet(mnemonic: string, secretKeyBase58: string): 
   };
 }
 
+export function validateImportSecretInput(
+  secret: string,
+  mode: 'auto' | 'phrase' | 'privateKey' = 'auto'
+): { address: string; vaultAddress: string; normalizedSecret: string; detectedMode: 'phrase' | 'privateKey' } {
+  const trimmed = String(secret || '').trim();
+  if (!trimmed) {
+    throw new Error(
+      mode === 'phrase'
+        ? 'Enter all 12 recovery words.'
+        : mode === 'privateKey'
+          ? 'Enter your Solana private key.'
+          : 'Enter a 12-word phrase or Solana private key.'
+    );
+  }
+
+  if (mode === 'phrase') {
+    if (!isValidMnemonicPhrase(trimmed)) {
+      throw new Error('Enter a valid 12-word recovery phrase.');
+    }
+    const derived = deriveWalletsFromMnemonic(trimmed);
+    return {
+      address: derived.address,
+      vaultAddress: derived.vaultAddress,
+      normalizedSecret: derived.mnemonic,
+      detectedMode: 'phrase',
+    };
+  }
+
+  if (mode === 'privateKey') {
+    if (trimmed.includes(' ') && !trimmed.startsWith('[')) {
+      throw new Error('Enter a Solana Base58 private key.');
+    }
+  } else if (trimmed.includes(' ') && isValidMnemonicPhrase(trimmed)) {
+    const derived = deriveWalletsFromMnemonic(trimmed);
+    return {
+      address: derived.address,
+      vaultAddress: derived.vaultAddress,
+      normalizedSecret: derived.mnemonic,
+      detectedMode: 'phrase',
+    };
+  }
+
+  const derived = deriveWalletsFromSecretKey(trimmed);
+  return {
+    address: derived.address,
+    vaultAddress: derived.vaultAddress,
+    normalizedSecret: derived.secretKeyBase58,
+    detectedMode: 'privateKey',
+  };
+}
+
+function syncUsernameForImportedAddress(address: string): void {
+  const dir = getLocalDirectory();
+  const matched = Object.values(dir).find((entry) => entry.address === address);
+  if (matched?.username) {
+    const clean = normalizeUsername(matched.username);
+    localStorage.setItem(KEYS.username, clean);
+    void dbSetKv(KEYS.username, clean);
+  } else {
+    localStorage.removeItem(KEYS.username);
+    void dbDeleteKv(KEYS.username);
+  }
+}
+
 export function importWalletSecret(
   secret: string,
   mode: 'auto' | 'phrase' | 'privateKey' = 'auto'
@@ -291,6 +355,7 @@ export function importWalletSecret(
       throw new Error('Enter a valid 12-word recovery phrase.');
     }
     const derived = deriveWalletsFromMnemonic(trimmed);
+    syncUsernameForImportedAddress(derived.address);
     return commitCreatedWallet(derived.mnemonic, derived.secretKeyBase58);
   }
 
@@ -300,10 +365,12 @@ export function importWalletSecret(
     }
   } else if (trimmed.includes(' ') && isValidMnemonicPhrase(trimmed)) {
     const derived = deriveWalletsFromMnemonic(trimmed);
+    syncUsernameForImportedAddress(derived.address);
     return commitCreatedWallet(derived.mnemonic, derived.secretKeyBase58);
   }
 
   const derived = deriveWalletsFromSecretKey(trimmed);
+  syncUsernameForImportedAddress(derived.address);
   const pubMeta = JSON.stringify({ address: derived.address, vaultAddress: derived.vaultAddress });
   localStorage.setItem(KEYS.publicMeta, pubMeta);
   localStorage.setItem(KEYS.walletOpened, '1');
@@ -604,6 +671,35 @@ export async function saveAndRegisterUsername(
   void dbSetKv(KEYS.username, clean);
   saveLocalDirectoryEntry(clean, address);
   return { ok: true, username: clean };
+}
+
+export async function restoreUsernameForAddress(address: string): Promise<string | null> {
+  if (!isValidSolanaAddress(address)) return null;
+  const dir = getLocalDirectory();
+  const localMatch = Object.values(dir).find((e) => e.address === address);
+  if (localMatch?.username) {
+    const clean = normalizeUsername(localMatch.username);
+    localStorage.setItem(KEYS.username, clean);
+    void dbSetKv(KEYS.username, clean);
+    return clean;
+  }
+  try {
+    const res = await fetch(`/api/directory?address=${encodeURIComponent(address)}`, {
+      cache: 'no-store',
+    });
+    if (!res.ok) return null;
+    const data = (await res.json()) as { found?: boolean; username?: string };
+    if (data.found && data.username) {
+      const clean = normalizeUsername(data.username);
+      localStorage.setItem(KEYS.username, clean);
+      void dbSetKv(KEYS.username, clean);
+      saveLocalDirectoryEntry(clean, address);
+      return clean;
+    }
+  } catch {
+    // Offline-safe
+  }
+  return null;
 }
 
 export async function lookupRecipientUsername(

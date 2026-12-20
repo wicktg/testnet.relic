@@ -218,6 +218,111 @@ export function ActivityReceivedStoneIcon({ className = 'h-5 w-5' }: IconProps) 
   );
 }
 
+export function RelicSeedPillIcon({ className = 'h-5 w-5' }: IconProps) {
+  return (
+    <svg className={className} viewBox="0 0 24 24" fill="none" aria-hidden="true">
+      <rect x="3.5" y="4.2" width="17" height="15.6" rx="4.2" fill="#593A29" />
+      <rect x="6.5" y="7.8" width="4.8" height="2.2" rx="1.1" fill="#FAF8F5" />
+      <rect x="12.7" y="7.8" width="4.8" height="2.2" rx="1.1" fill="#E8D2BC" />
+      <rect x="6.5" y="11.2" width="4.8" height="2.2" rx="1.1" fill="#E8D2BC" />
+      <rect x="12.7" y="11.2" width="4.8" height="2.2" rx="1.1" fill="#FAF8F5" />
+      <rect x="6.5" y="14.6" width="11" height="2.2" rx="1.1" fill="#FAF8F5" opacity="0.88" />
+    </svg>
+  );
+}
+
+export function RelicBackArrowIcon({ className = 'h-4 w-4' }: IconProps) {
+  return (
+    <svg className={className} viewBox="0 0 20 20" fill="none" aria-hidden="true">
+      <path
+        d="M12.4 4.6L7 10L12.4 15.4"
+        stroke="currentColor"
+        strokeWidth="2.3"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+}
+
+export function RelicChevronRightIcon({ className = 'h-4.5 w-4.5' }: IconProps) {
+  return (
+    <svg className={className} viewBox="0 0 20 20" fill="none" aria-hidden="true">
+      <rect x="2" y="2" width="16" height="16" rx="5.5" fill="#F2EAE1" />
+      <path
+        d="M8.5 6.4L12.1 10L8.5 13.6"
+        stroke="#593A29"
+        strokeWidth="2.1"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+}
+
+export function RelicEyeOpenIcon({ className = 'h-4 w-4' }: IconProps) {
+  return (
+    <svg className={className} viewBox="0 0 20 20" fill="none" aria-hidden="true">
+      <path
+        d="M2.5 10C4.2 6.8 6.9 5.2 10 5.2C13.1 5.2 15.8 6.8 17.5 10C15.8 13.2 13.1 14.8 10 14.8C6.9 14.8 4.2 13.2 2.5 10Z"
+        fill="currentColor"
+        fillOpacity="0.16"
+        stroke="currentColor"
+        strokeWidth="1.8"
+        strokeLinejoin="round"
+      />
+      <circle cx="10" cy="10" r="2.3" fill="currentColor" />
+    </svg>
+  );
+}
+
+export function RelicEyeClosedIcon({ className = 'h-4 w-4' }: IconProps) {
+  return (
+    <svg className={className} viewBox="0 0 20 20" fill="none" aria-hidden="true">
+      <path
+        d="M3.2 10.6C5 13.1 7.3 14.2 10 14.2C12.7 14.2 15 13.1 16.8 10.6"
+        stroke="currentColor"
+        strokeWidth="1.9"
+        strokeLinecap="round"
+      />
+      <path
+        d="M4.2 4.2L15.8 15.8"
+        stroke="currentColor"
+        strokeWidth="1.9"
+        strokeLinecap="round"
+      />
+    </svg>
+  );
+}
+
+export function RelicCopyIcon({ className = 'h-3.5 w-3.5' }: IconProps) {
+  return (
+    <svg className={className} viewBox="0 0 20 20" fill="none" aria-hidden="true">
+      <rect x="7" y="7" width="9.5" height="9.5" rx="2.6" fill="currentColor" />
+      <path
+        d="M12.5 4.8V4.4C12.5 3.6 11.9 3 11.1 3H4.4C3.6 3 3 3.6 3 4.4V11.1C3 11.9 3.6 12.5 4.4 12.5H4.8"
+        stroke="currentColor"
+        strokeWidth="1.9"
+        strokeLinecap="round"
+      />
+    </svg>
+  );
+}
+
+export function RelicCheckIcon({ className = 'h-3.5 w-3.5' }: IconProps) {
+  return (
+    <svg className={className} viewBox="0 0 20 20" fill="none" aria-hidden="true">
+      <path
+        d="M4.6 10.4L8.3 14.1L15.4 6.2"
+        stroke="currentColor"
+        strokeWidth="2.3"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+}
+
 export function ActivitySentStoneIcon({ className = 'h-5 w-5' }: IconProps) {
   return (
     <svg className={className} viewBox="0 0 24 24" fill="none" aria-hidden="true">
