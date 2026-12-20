@@ -158,9 +158,14 @@ export function deriveWalletsFromSecretKey(secretInput) {
 }
 
 export function isValidSolanaAddress(value) {
+  const trimmed = String(value || '').trim();
+  if (!/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(trimmed)) {
+    return false;
+  }
   try {
-    const pk = new PublicKey(String(value || '').trim());
-    return PublicKey.isOnCurve(pk.toBytes());
+    const pk = new PublicKey(trimmed);
+    const bytes = pk.toBytes();
+    return bytes.length === 32 && PublicKey.isOnCurve(bytes);
   } catch {
     return false;
   }

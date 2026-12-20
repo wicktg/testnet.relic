@@ -71,6 +71,12 @@ export interface DirectoryEntry {
   updatedAt: number;
 }
 
+export interface RecentRecipientEntry {
+  address: string;
+  username?: string;
+  lastSentAt: number;
+}
+
 export interface VaultNonceCache {
   nonceAccountAddress: string;
   durableNonceValue: string;
@@ -94,6 +100,7 @@ const KEYS = {
   cachedBalances: 'relic:sol:cached_balances:v2',
   balanceHistory: 'relic:sol:balance_history:v2',
   vaultNonce: 'relic:sol:vault_nonce:v2',
+  recentRecipients: 'relic:sol:recent_recipients:v2',
 };
 
 function readJson<T>(key: string, fallback: T): T {
@@ -169,11 +176,34 @@ export function commitCreatedWallet(mnemonic: string, secretKeyBase58: string): 
   };
 }
 
-export function importWalletSecret(secret: string): WalletRecord {
+export function importWalletSecret(
+  secret: string,
+  mode: 'auto' | 'phrase' | 'privateKey' = 'auto'
+): WalletRecord {
   const trimmed = String(secret || '').trim();
-  if (!trimmed) throw new Error('Enter a 12-word phrase or Solana private key');
+  if (!trimmed) {
+    throw new Error(
+      mode === 'phrase'
+        ? 'Enter your 12-word recovery phrase.'
+        : mode === 'privateKey'
+          ? 'Enter your Solana private key.'
+          : 'Enter a 12-word phrase or Solana private key.'
+    );
+  }
 
-  if (trimmed.includes(' ') && isValidMnemonicPhrase(trimmed)) {
+  if (mode === 'phrase') {
+    if (!isValidMnemonicPhrase(trimmed)) {
+      throw new Error('Enter a valid 12-word recovery phrase.');
+    }
+    const derived = deriveWalletsFromMnemonic(trimmed);
+    return commitCreatedWallet(derived.mnemonic, derived.secretKeyBase58);
+  }
+
+  if (mode === 'privateKey') {
+    if (trimmed.includes(' ') && !trimmed.startsWith('[')) {
+      throw new Error('Enter a Solana Base58 private key.');
+    }
+  } else if (trimmed.includes(' ') && isValidMnemonicPhrase(trimmed)) {
     const derived = deriveWalletsFromMnemonic(trimmed);
     return commitCreatedWallet(derived.mnemonic, derived.secretKeyBase58);
   }
@@ -282,6 +312,45 @@ export function saveInbox(list: InboxEntry[]): void {
 
 export function getSentRelics(): SentEntry[] {
   return readJson<SentEntry[]>(KEYS.sent, []);
+}
+
+export function getRecentRecipients(): RecentRecipientEntry[] {
+  const stored = readJson<RecentRecipientEntry[]>(KEYS.recentRecipients, []);
+  const byAddr = new Map<string, RecentRecipientEntry>();
+  for (const item of stored) {
+    if (item?.address && isValidSolanaAddress(item.address)) {
+      byAddr.set(item.address, item);
+    }
+  }
+  for (const s of getSentRelics()) {
+    const addr = s.payload?.relic?.receiver;
+    if (!addr || !isValidSolanaAddress(addr)) continue;
+    const prev = byAddr.get(addr);
+    if (!prev || s.createdAt > prev.lastSentAt) {
+      byAddr.set(addr, {
+        address: addr,
+        username: s.receiverUsername || prev?.username,
+        lastSentAt: s.createdAt || Date.now(),
+      });
+    }
+  }
+  return [...byAddr.values()].sort((a, b) => b.lastSentAt - a.lastSentAt).slice(0, 12);
+}
+
+export function recordRecentRecipient(address: string, username?: string): RecentRecipientEntry[] {
+  if (!isValidSolanaAddress(address)) return getRecentRecipients();
+  const list = getRecentRecipients().filter((r) => r.address !== address);
+  const next: RecentRecipientEntry[] = [
+    {
+      address,
+      username: username ? normalizeUsername(username) : undefined,
+      lastSentAt: Date.now(),
+    },
+    ...list,
+  ].slice(0, 12);
+  writeJson(KEYS.recentRecipients, next);
+  void dbSetKv(KEYS.recentRecipients, JSON.stringify(next));
+  return next;
 }
 
 export function saveSentRelics(list: SentEntry[]): void {

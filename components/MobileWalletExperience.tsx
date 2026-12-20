@@ -5,6 +5,7 @@ import Link from 'next/link';
 import {
   ArrowLeft,
   Check,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
   Copy,
@@ -35,6 +36,7 @@ import {
 import {
   type BalanceHistoryPoint,
   type InboxEntry,
+  type RecentRecipientEntry,
   type SentEntry,
   type SolanaRelicPayload,
   type WalletNotification,
@@ -46,6 +48,7 @@ import {
   getCachedBalances,
   getInbox,
   getNotifications,
+  getRecentRecipients,
   getSavedUsername,
   getSavedWallet,
   getSentRelics,
@@ -58,6 +61,7 @@ import {
   markServerRelicClaimed,
   normalizeUsername,
   recordBalancePoint,
+  recordRecentRecipient,
   resetAllWalletData,
   saveAndRegisterUsername,
   saveCachedBalances,
@@ -162,6 +166,24 @@ function formatShortTime(ts: number) {
   });
 }
 
+function formatSentElapsed(ts: number): string {
+  const diffMs = Math.max(0, Date.now() - ts);
+  const hours = Math.floor(diffMs / 3_600_000);
+  if (hours < 1) return '<1h ago';
+  if (hours < 24) return `${hours}h ago`;
+  const days = Math.floor(hours / 24);
+  return `${days}d ago`;
+}
+
+function looksLikeInvalidSolanaAddress(raw: string): boolean {
+  const trimmed = raw.trim();
+  if (!trimmed || isValidSolanaAddress(trimmed)) return false;
+  if (trimmed.startsWith('@')) {
+    return trimmed.length > 1 && !/^@[a-z0-9_]{1,18}$/.test(trimmed);
+  }
+  return !/^[a-z0-9_]{1,18}$/.test(trimmed);
+}
+
 function formatAssetDisplay(baseUnits: bigint, _asset: RelicAsset = 'SOL'): string {
   if (baseUnits <= 0n) return '0.000';
   const num = Number(formatAssetAmount(baseUnits, 'SOL'));
@@ -236,6 +258,9 @@ export function MobileWalletExperience() {
     address?: string;
     verified: boolean;
   }>({ verified: false });
+  const [recentRecipients, setRecentRecipients] = useState<RecentRecipientEntry[]>([]);
+  const [showRecipientDropdown, setShowRecipientDropdown] = useState(false);
+  const recipientCapsuleRef = useRef<HTMLDivElement | null>(null);
   const [sendBusy, setSendBusy] = useState(false);
   const [swipeProgress, setSwipeProgress] = useState(0);
   const swipeStartX = useRef<number | null>(null);
@@ -293,6 +318,7 @@ export function MobileWalletExperience() {
           setUnlocked(true);
           setUsername(getSavedUsername());
           setSentList(getSentRelics());
+          setRecentRecipients(getRecentRecipients());
           setInbox(getInbox());
           setNotifications(getNotifications());
           setBalanceHistory(getBalanceHistory());
@@ -363,6 +389,7 @@ export function MobileWalletExperience() {
       ({ inbox: updatedInbox, sent: updatedSent, newlyArrived }) => {
         setInbox(updatedInbox);
         setSentList(updatedSent);
+        setRecentRecipients(getRecentRecipients());
         for (const item of newlyArrived) {
           const amtText = formatAssetDisplay(BigInt(item.payload.relic.amount), 'SOL');
           setNotifications(
@@ -449,6 +476,24 @@ export function MobileWalletExperience() {
   }, [unlocked, screen, isOnline, refreshLiveState]);
 
   useEffect(() => {
+    if (!showRecipientDropdown) return;
+    const handlePointerDown = (e: MouseEvent | TouchEvent) => {
+      if (
+        recipientCapsuleRef.current &&
+        !recipientCapsuleRef.current.contains(e.target as Node)
+      ) {
+        setShowRecipientDropdown(false);
+      }
+    };
+    document.addEventListener('mousedown', handlePointerDown);
+    document.addEventListener('touchstart', handlePointerDown);
+    return () => {
+      document.removeEventListener('mousedown', handlePointerDown);
+      document.removeEventListener('touchstart', handlePointerDown);
+    };
+  }, [showRecipientDropdown]);
+
+  useEffect(() => {
     const raw = recipientInput.trim();
     if (!raw || isValidSolanaAddress(raw)) {
       setResolvedRecipient({ verified: false });
@@ -480,6 +525,7 @@ export function MobileWalletExperience() {
     setUnlocked(true);
     setUsername(getSavedUsername());
     setSentList(getSentRelics());
+    setRecentRecipients(getRecentRecipients());
     setInbox(getInbox());
     setBalanceHistory(getBalanceHistory());
     setHasDurableNonce(Boolean(getVaultNonceCache()?.durableNonceValue));
@@ -604,6 +650,11 @@ export function MobileWalletExperience() {
     if (!wallet || sendBusy) return;
 
     const rawDest = recipientInput.trim();
+    if (looksLikeInvalidSolanaAddress(rawDest)) {
+      showError('Invalid Solana wallet address.');
+      return;
+    }
+
     let targetAddr: string | null = null;
     let targetLabel = '';
 
@@ -662,6 +713,8 @@ export function MobileWalletExperience() {
           receiverUsername: resolvedRecipient.username,
         });
         setSentList(getSentRelics());
+        setRecentRecipients(recordRecentRecipient(targetAddr, resolvedRecipient.username));
+        setShowRecipientDropdown(false);
         void syncRelicSendAndOutbox(saved);
 
         const curTotSol = Number(mainSolLamports + vaultSolLamports) / 1e9;
@@ -732,6 +785,8 @@ export function MobileWalletExperience() {
         'confirmed'
       );
 
+      setRecentRecipients(recordRecentRecipient(targetAddr, resolvedRecipient.username));
+      setShowRecipientDropdown(false);
       setNotifications(
         addNotification({
           kind: 'sent',
@@ -1101,22 +1156,7 @@ export function MobileWalletExperience() {
             }}
           >
             {!unlocked ? (
-              <>
-                <header className="flex h-11 shrink-0 items-center justify-between px-4 pt-4">
-                  <Link
-                    href="/"
-                    aria-label="Back to overview"
-                    className="flex h-9 w-9 items-center justify-center rounded-full border border-white/80 bg-white/75 text-[#4a3022] backdrop-blur-md"
-                  >
-                    <ChevronLeft className="h-4 w-4" />
-                  </Link>
-                  <span className="text-[13.5px] font-semibold text-[#52463e]">Welcome</span>
-                  <div className="flex h-9 w-9 items-center justify-center">
-                    <RelicLogo className="h-8 w-8" />
-                  </div>
-                </header>
-                <WalletOnboardingWizard onWalletReady={handleWalletReady} onError={showError} />
-              </>
+              <WalletOnboardingWizard onWalletReady={handleWalletReady} onError={showError} />
             ) : !username ? (
               /* EXISTING-USER USERNAME GATE */
               <div className="flex flex-1 flex-col justify-between overflow-y-auto px-5 py-6">
@@ -1698,27 +1738,127 @@ export function MobileWalletExperience() {
                         </button>
                       </div>
 
-                      {/* Transfer Capsule: Single Field + Smart Detection */}
-                      <div className="mt-3 rounded-[22px] border border-white/85 bg-white/75 p-3 backdrop-blur-md">
-                        <div className="flex items-center gap-2 rounded-[14px] border border-[#e6ded4] bg-white px-3 py-2.5">
-                          <span className="text-[11px] font-semibold uppercase tracking-wider text-[#7c6a5e]">
-                            To
-                          </span>
-                          <input
-                            id="forge-to"
-                            type="text"
-                            value={recipientInput}
-                            onChange={(e) => setRecipientInput(e.target.value)}
-                            placeholder="@username or Solana address"
-                            autoComplete="off"
-                            className="min-w-0 flex-1 bg-transparent font-mono-code text-[12px] text-[#14100e] outline-none placeholder:text-[#9a887a]"
-                          />
-                          {resolvedRecipient.verified && (
-                            <span id="username-verified-tick" className="shrink-0">
-                              <UsernameVerifiedTick className="h-4.5 w-4.5" />
-                            </span>
-                          )}
-                        </div>
+                      {/* Transfer Capsule: Single Field + Invalid Address Check + Recent Recipients Dropdown */}
+                      <div
+                        ref={recipientCapsuleRef}
+                        className="relative z-20 mt-3 rounded-[22px] border border-white/85 bg-white/75 p-3 backdrop-blur-md"
+                      >
+                        {(() => {
+                          const invalidAddr = looksLikeInvalidSolanaAddress(recipientInput);
+                          const q = recipientInput.trim().replace(/^@+/, '').toLowerCase();
+                          const filteredRecents = recentRecipients.filter((r) => {
+                            if (!q) return true;
+                            return (
+                              r.address.toLowerCase().includes(q) ||
+                              (r.username && r.username.toLowerCase().includes(q))
+                            );
+                          });
+
+                          return (
+                            <>
+                              <div
+                                className={`flex items-center gap-2 rounded-[14px] border bg-white px-3 py-2.5 ${
+                                  invalidAddr ? 'border-[#c44b3c]' : 'border-[#e6ded4]'
+                                }`}
+                              >
+                                <span className="text-[11px] font-semibold uppercase tracking-wider text-[#7c6a5e]">
+                                  To
+                                </span>
+                                <input
+                                  id="forge-to"
+                                  type="text"
+                                  value={recipientInput}
+                                  onFocus={() => {
+                                    if (recentRecipients.length > 0) {
+                                      setShowRecipientDropdown(true);
+                                    }
+                                  }}
+                                  onChange={(e) => {
+                                    setRecipientInput(e.target.value);
+                                    if (recentRecipients.length > 0) {
+                                      setShowRecipientDropdown(true);
+                                    }
+                                  }}
+                                  placeholder="@username or Solana address"
+                                  autoComplete="off"
+                                  className="min-w-0 flex-1 bg-transparent font-mono-code text-[12px] text-[#14100e] outline-none placeholder:text-[#9a887a]"
+                                />
+                                {resolvedRecipient.verified && !invalidAddr && (
+                                  <span id="username-verified-tick" className="shrink-0">
+                                    <UsernameVerifiedTick className="h-4.5 w-4.5" />
+                                  </span>
+                                )}
+                                {recentRecipients.length > 0 && (
+                                  <button
+                                    id="btn-toggle-recent-recipients"
+                                    type="button"
+                                    aria-label="Recent recipients"
+                                    onClick={() => setShowRecipientDropdown((v) => !v)}
+                                    className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-[#faf8f5] text-[#6b5e54]"
+                                  >
+                                    <ChevronDown
+                                      className={`h-3.5 w-3.5 transition-transform ${
+                                        showRecipientDropdown ? 'rotate-180' : ''
+                                      }`}
+                                    />
+                                  </button>
+                                )}
+                              </div>
+
+                              {invalidAddr && (
+                                <p
+                                  id="invalid-address-alert"
+                                  className="mt-1.5 px-1 text-[11px] font-semibold text-[#b33b2e]"
+                                >
+                                  Invalid Solana address
+                                </p>
+                              )}
+
+                              {showRecipientDropdown && filteredRecents.length > 0 && (
+                                <div
+                                  id="recent-recipients-dropdown"
+                                  className="mt-2 max-h-40 overflow-y-auto rounded-[14px] border border-[#e6ded4] bg-white/95 p-1 backdrop-blur-md"
+                                >
+                                  {filteredRecents.slice(0, 5).map((r) => (
+                                    <button
+                                      key={r.address}
+                                      type="button"
+                                      onClick={() => {
+                                        if (r.username) {
+                                          setRecipientInput(`@${r.username}`);
+                                          setResolvedRecipient({
+                                            username: r.username,
+                                            address: r.address,
+                                            verified: true,
+                                          });
+                                        } else {
+                                          setRecipientInput(r.address);
+                                          setResolvedRecipient({ verified: false });
+                                        }
+                                        setShowRecipientDropdown(false);
+                                      }}
+                                      className="flex w-full items-center justify-between rounded-[10px] px-2.5 py-2 text-left transition hover:bg-[#faf8f5]"
+                                    >
+                                      <div className="min-w-0">
+                                        <div className="truncate text-[12px] font-semibold text-[#14100e]">
+                                          {r.username ? `@${r.username}` : shortAddr(r.address)}
+                                        </div>
+                                        {r.username && (
+                                          <div className="truncate font-mono-code text-[10px] text-[#8d7d71]">
+                                            {shortAddr(r.address)}
+                                          </div>
+                                        )}
+                                      </div>
+                                      <span className="ml-2 shrink-0 text-[10.5px] font-medium text-[#7c6a5e]">
+                                        {formatSentElapsed(r.lastSentAt)}
+                                      </span>
+                                    </button>
+                                  ))}
+                                </div>
+                              )}
+                            </>
+                          );
+                        })()}
 
                         <div className="mt-2.5 flex items-center justify-between gap-2 px-0.5 text-[11px]">
                           {!isOnline ? (
