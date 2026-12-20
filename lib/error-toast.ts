@@ -26,6 +26,16 @@ export function formatShortError(input: unknown): string {
   if (lower.includes('receiver') || lower.includes('destination') || lower.includes('solana address') || lower.includes('invalid public key')) {
     return 'Enter a valid Solana wallet address.';
   }
+  if (
+    lower.includes('insufficientfundsforrent') ||
+    lower.includes('funds for rent') ||
+    lower.includes('rent exempt')
+  ) {
+    return 'Min 0.0009 SOL needed for Solana rent.';
+  }
+  if (lower.includes('attempt to debit') || lower.includes('prior credit')) {
+    return 'Not enough SOL in wallet.';
+  }
   if (lower.includes('insufficient') || lower.includes('exceeds') || lower.includes('0x1')) {
     return 'Not enough SOL balance.';
   }

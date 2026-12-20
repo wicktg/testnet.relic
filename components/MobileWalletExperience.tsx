@@ -199,6 +199,59 @@ function formatAssetDisplay(baseUnits: bigint, _asset: RelicAsset = 'SOL'): stri
   return fixed4.endsWith('0') ? num.toFixed(3) : fixed4;
 }
 
+const DEFAULT_SOLANA_RENT_EXEMPT_LAMPORTS = 890_880n;
+
+async function validateSolanaTransferPreflight(opts: {
+  conn: ReturnType<typeof getSolanaConnection>;
+  sourcePubkey: PublicKey;
+  destPubkey: PublicKey;
+  feePayerPubkey: PublicKey;
+  amountLamports: bigint;
+  feeLamports: bigint;
+}): Promise<string | null> {
+  const { conn, sourcePubkey, destPubkey, feePayerPubkey, amountLamports, feeLamports } = opts;
+  const sameFeePayer = sourcePubkey.equals(feePayerPubkey);
+
+  const [sourceBalNum, destBalNum, feePayerBalNum, rentMinNum] = await Promise.all([
+    conn.getBalance(sourcePubkey, 'confirmed'),
+    conn.getBalance(destPubkey, 'confirmed'),
+    sameFeePayer ? Promise.resolve(0) : conn.getBalance(feePayerPubkey, 'confirmed'),
+    conn.getMinimumBalanceForRentExemption(0).catch(() => Number(DEFAULT_SOLANA_RENT_EXEMPT_LAMPORTS)),
+  ]);
+
+  const sourceBal = BigInt(sourceBalNum);
+  const destBal = BigInt(destBalNum);
+  const feePayerBal = sameFeePayer ? sourceBal : BigInt(feePayerBalNum);
+  const rentMin = BigInt(rentMinNum || DEFAULT_SOLANA_RENT_EXEMPT_LAMPORTS);
+
+  if (sameFeePayer) {
+    if (sourceBal < amountLamports + feeLamports) {
+      return 'Not enough SOL balance.';
+    }
+    const remaining = sourceBal - amountLamports - feeLamports;
+    if (remaining > 0n && remaining < rentMin) {
+      return 'Leave 0.0009 SOL rent or send full balance.';
+    }
+  } else {
+    if (sourceBal < amountLamports) {
+      return 'Not enough SOL in Offline Vault.';
+    }
+    if (feePayerBal < feeLamports) {
+      return 'Main Wallet needs SOL for fee.';
+    }
+    const remainingSource = sourceBal - amountLamports;
+    if (remainingSource > 0n && remainingSource < rentMin) {
+      return 'Leave 0.0009 SOL rent or move all.';
+    }
+  }
+
+  if (destBal + amountLamports < rentMin) {
+    return 'Min 0.0009 SOL needed for Solana rent.';
+  }
+
+  return null;
+}
+
 export function MobileWalletExperience() {
   const [mounted, setMounted] = useState(false);
   const [isMobileView, setIsMobileView] = useState(false);
@@ -866,6 +919,19 @@ export function MobileWalletExperience() {
         // Fallback to standard 5000 lamports base fee
       }
 
+      const preflightErr = await validateSolanaTransferPreflight({
+        conn,
+        sourcePubkey: wallet.mainKeypair.publicKey,
+        destPubkey: destPub,
+        feePayerPubkey: wallet.mainKeypair.publicKey,
+        amountLamports: parsedUnits,
+        feeLamports,
+      });
+      if (preflightErr) {
+        showError(preflightErr);
+        return;
+      }
+
       const digestHash = computeTransactionDigestHex(tx);
 
       setPendingSignature({
@@ -998,6 +1064,19 @@ export function MobileWalletExperience() {
         }
       } catch {
         // Fallback base fee
+      }
+
+      const preflightErr = await validateSolanaTransferPreflight({
+        conn,
+        sourcePubkey: fromKeypair.publicKey,
+        destPubkey: toPubkey,
+        feePayerPubkey: wallet.mainKeypair.publicKey,
+        amountLamports: parsedUnits,
+        feeLamports,
+      });
+      if (preflightErr) {
+        showError(preflightErr);
+        return;
       }
 
       const digestHash = computeTransactionDigestHex(tx);
@@ -2358,10 +2437,11 @@ export function MobileWalletExperience() {
                                 <button
                                   type="button"
                                   onClick={() => {
+                                    const reserve = DEFAULT_SOLANA_RENT_EXEMPT_LAMPORTS + 15_000n;
                                     setLockAmt(
-                                      mainSolLamports > 5_000_000n
-                                        ? formatAssetAmount(mainSolLamports - 5_000_000n, 'SOL')
-                                        : '0.05'
+                                      mainSolLamports > reserve
+                                        ? formatAssetAmount(mainSolLamports - reserve, 'SOL')
+                                        : formatAssetAmount(mainSolLamports, 'SOL')
                                     );
                                   }}
                                   className="rounded-lg bg-[#f3ede6] px-2.5 py-1 text-[11px] font-semibold text-[#593a29]"
@@ -2371,9 +2451,11 @@ export function MobileWalletExperience() {
                               </div>
                             </label>
                             <p className="mt-2.5 text-[11.5px] text-[#7c6a5e]">
-                              {hasDurableNonce
-                                ? 'Vault durable nonce active for offline SOL Relics.'
-                                : 'Auto-provisions a Solana durable nonce account on first lock.'}
+                              {vaultSolLamports === 0n
+                                ? 'First lock requires at least 0.0009 SOL for Solana account rent.'
+                                : hasDurableNonce
+                                  ? 'Vault durable nonce active for offline SOL Relics.'
+                                  : 'Auto-provisions a Solana durable nonce account on first lock.'}
                             </p>
                           </div>
 
@@ -2401,6 +2483,19 @@ export function MobileWalletExperience() {
                                   onChange={(e) => setUnlockAmt(e.target.value)}
                                   className="w-full bg-transparent text-[18px] font-bold tabular-nums text-[#14100e] outline-none"
                                 />
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setUnlockAmt(
+                                      vaultSolLamports > 0n
+                                        ? formatAssetAmount(vaultSolLamports, 'SOL')
+                                        : '0'
+                                    );
+                                  }}
+                                  className="rounded-lg bg-[#f3ede6] px-2.5 py-1 text-[11px] font-semibold text-[#593a29]"
+                                >
+                                  Max
+                                </button>
                               </div>
                             </label>
                           </div>
