@@ -3,7 +3,6 @@
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { Check, ChevronLeft, ChevronRight, Copy, Eye, EyeOff } from 'lucide-react';
-import { SOLANA_CLUSTER } from '@shared/relic.mjs';
 import {
   type MnemonicDraft,
   type WalletRecord,
@@ -356,8 +355,8 @@ export function WalletOnboardingWizard({ onWalletReady, onError }: WalletOnboard
     return (
       <>
         {topHeader}
-        <div className="flex flex-1 flex-col justify-between overflow-y-auto px-5 py-7">
-          <div className="mt-8 text-center">
+        <div className="flex flex-1 flex-col justify-center gap-8 overflow-y-auto px-5 py-7">
+          <div className="text-center">
             <div className="mx-auto mb-5 flex h-18 w-18 items-center justify-center rounded-[22px] border border-white/85 bg-white/80 p-3.5 backdrop-blur-md">
               <RelicLogo className="h-full w-full" />
             </div>
@@ -369,7 +368,7 @@ export function WalletOnboardingWizard({ onWalletReady, onError }: WalletOnboard
             </p>
           </div>
 
-          <div className="my-6 space-y-2.5">
+          <div className="space-y-2.5">
             <button
               id="btn-onboard-create"
               type="button"
@@ -397,10 +396,6 @@ export function WalletOnboardingWizard({ onWalletReady, onError }: WalletOnboard
               </button>
             )}
           </div>
-
-          <p className="text-center text-[11.5px] text-[#7c6a5e]">
-            {SOLANA_CLUSTER === 'devnet' ? 'Solana Devnet · SOL Only' : 'Solana Mainnet · SOL Only'}
-          </p>
         </div>
       </>
     );
