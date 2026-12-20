@@ -3,12 +3,13 @@
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { Check, ChevronLeft, ChevronRight, Copy, Eye, EyeOff } from 'lucide-react';
+import { SOLANA_CLUSTER } from '@shared/relic.mjs';
 import {
   type MnemonicDraft,
   type WalletRecord,
   commitCreatedWallet,
   createMnemonicDraft,
-  getSavedWallet,
+  getSavedPublicAddress,
   hasPasswordSet,
   importWalletSecret,
   normalizeUsername,
@@ -80,9 +81,9 @@ export function WalletOnboardingWizard({ onWalletReady, onError }: WalletOnboard
   const [submitting, setSubmitting] = useState(false);
 
   useEffect(() => {
-    const saved = getSavedWallet();
-    if (saved && hasPasswordSet()) {
-      setSavedAddress(saved.address);
+    const savedAddr = getSavedPublicAddress();
+    if (savedAddr && hasPasswordSet()) {
+      setSavedAddress(savedAddr);
       setStep('unlock');
     } else {
       setSavedAddress(null);
@@ -173,7 +174,7 @@ export function WalletOnboardingWizard({ onWalletReady, onError }: WalletOnboard
     try {
       setWalletPassword(createPw);
       const committed = commitCreatedWallet(draft.mnemonic, draft.secretKeyBase58);
-      const reg = await saveAndRegisterUsername(createUsername, committed.address);
+      const reg = await saveAndRegisterUsername(createUsername, committed.address, committed.mainKeypair);
       if (!reg.ok && reg.error) {
         onError(reg.error);
         return;
@@ -212,7 +213,7 @@ export function WalletOnboardingWizard({ onWalletReady, onError }: WalletOnboard
     setSubmitting(true);
     try {
       const imported = importWalletSecret(importText, importMethod);
-      const reg = await saveAndRegisterUsername(importUsername, imported.address);
+      const reg = await saveAndRegisterUsername(importUsername, imported.address, imported.mainKeypair);
       if (!reg.ok && reg.error) {
         onError(reg.error);
         return;
@@ -397,7 +398,9 @@ export function WalletOnboardingWizard({ onWalletReady, onError }: WalletOnboard
             )}
           </div>
 
-          <p className="text-center text-[11.5px] text-[#7c6a5e]">Solana Devnet · SOL Only</p>
+          <p className="text-center text-[11.5px] text-[#7c6a5e]">
+            {SOLANA_CLUSTER === 'devnet' ? 'Solana Devnet · SOL Only' : 'Solana Mainnet · SOL Only'}
+          </p>
         </div>
       </>
     );

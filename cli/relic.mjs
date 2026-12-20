@@ -3,13 +3,14 @@ import path from 'node:path';
 import { Keypair, LAMPORTS_PER_SOL, PublicKey, SystemProgram, Transaction } from '@solana/web3.js';
 import bs58 from 'bs58';
 import {
-  SOLANA_EXPLORER_URL,
-  SOLANA_RPC_URL,
+  SOLANA_CLUSTER,
   createVaultDurableNonceAccount,
   createWalletRecord,
   fetchDurableNonceState,
   fetchSolanaWalletBalances,
   formatAssetAmount,
+  getExplorerTxUrl,
+  getServerSolanaRpcUrl,
   getSolanaConnection,
   loadJson,
   parseAssetAmount,
@@ -19,6 +20,29 @@ import {
 } from './lib.mjs';
 
 const ROOT_DIR = process.cwd();
+
+function loadDotEnv() {
+  for (const name of ['.env', '.env.local']) {
+    const file = path.join(ROOT_DIR, name);
+    if (!fs.existsSync(file)) continue;
+    for (const rawLine of fs.readFileSync(file, 'utf8').split(/\r?\n/)) {
+      const line = rawLine.trim();
+      if (!line || line.startsWith('#')) continue;
+      const eq = line.indexOf('=');
+      if (eq <= 0) continue;
+      const key = line.slice(0, eq).trim();
+      let val = line.slice(eq + 1).trim();
+      if ((val.startsWith('"') && val.endsWith('"')) || (val.startsWith("'") && val.endsWith("'"))) {
+        val = val.slice(1, -1);
+      }
+      if (!process.env[key]) {
+        process.env[key] = val;
+      }
+    }
+  }
+}
+
+loadDotEnv();
 const STATE_DIR = path.join(ROOT_DIR, '.relic');
 const WALLETS_FILE = path.join(STATE_DIR, 'solana-wallets.json');
 const NONCES_FILE = path.join(STATE_DIR, 'solana-nonces.json');
@@ -88,7 +112,7 @@ async function main() {
   if (cmd === 'balance') {
     const name = flags.name || 'sender';
     const w = requireWallet(name);
-    const conn = getSolanaConnection(flags.rpc || SOLANA_RPC_URL);
+    const conn = getSolanaConnection(flags.rpc || getServerSolanaRpcUrl());
     const [mainBal, vaultBal] = await Promise.all([
       fetchSolanaWalletBalances(conn, w.address),
       fetchSolanaWalletBalances(conn, w.vaultAddress),
@@ -113,10 +137,14 @@ async function main() {
     const name = flags.name || 'sender';
     const amountSol = Number(flags.amount || '1');
     const w = requireWallet(name);
-    const conn = getSolanaConnection(flags.rpc || SOLANA_RPC_URL);
+    const cluster = flags.cluster || process.env.SOLANA_CLUSTER || SOLANA_CLUSTER;
+    if (cluster === 'mainnet-beta') {
+      throw new Error('Airdrop is only available on devnet/testnet. Fund Mainnet wallets with real SOL.');
+    }
+    const conn = getSolanaConnection(flags.rpc || getServerSolanaRpcUrl());
     const sig = await conn.requestAirdrop(new PublicKey(w.address), Math.round(amountSol * LAMPORTS_PER_SOL));
     await conn.confirmTransaction(sig, 'confirmed');
-    console.log(JSON.stringify({ ok: true, tx: sig, explorer: `${SOLANA_EXPLORER_URL}/tx/${sig}?cluster=devnet` }, null, 2));
+    console.log(JSON.stringify({ ok: true, tx: sig, explorer: getExplorerTxUrl(sig) }, null, 2));
     return;
   }
 
@@ -124,7 +152,7 @@ async function main() {
     const name = flags.name || 'sender';
     const amount = flags.amount || '0.05';
     const w = requireWallet(name);
-    const conn = getSolanaConnection(flags.rpc || SOLANA_RPC_URL);
+    const conn = getSolanaConnection(flags.rpc || getServerSolanaRpcUrl());
     const mainKp = Keypair.fromSecretKey(bs58.decode(w.secretKeyBase58));
     const vaultKp = Keypair.fromSecretKey(bs58.decode(w.vaultSecretKeyBase58));
     const units = parseAssetAmount(amount, 'SOL');
@@ -208,10 +236,10 @@ async function main() {
     const check = await verifyRelicOffline(payload);
     if (!check.valid) throw new Error(check.reason);
     if (!payload.durableTxBase64) throw new Error('Relic has no durableTxBase64 attached.');
-    const conn = getSolanaConnection(flags.rpc || SOLANA_RPC_URL);
+    const conn = getSolanaConnection(flags.rpc || getServerSolanaRpcUrl());
     const sig = await conn.sendRawTransaction(Buffer.from(payload.durableTxBase64, 'base64'));
     await conn.confirmTransaction(sig, 'confirmed');
-    console.log(JSON.stringify({ ok: true, fingerprint: payload.fingerprint, tx: sig, explorer: `${SOLANA_EXPLORER_URL}/tx/${sig}?cluster=devnet` }, null, 2));
+    console.log(JSON.stringify({ ok: true, fingerprint: payload.fingerprint, tx: sig, explorer: getExplorerTxUrl(sig) }, null, 2));
     return;
   }
 

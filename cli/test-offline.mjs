@@ -3,12 +3,19 @@ import assert from 'node:assert/strict';
 import { Keypair, Transaction } from '@solana/web3.js';
 import {
   PROTOCOL_NETWORK,
+  SOLANA_CLUSTER,
+  buildClaimAuthMessage,
+  buildRegisterAuthMessage,
   buildSignedDurableRelicTx,
+  computeRelicDigestHex,
+  computeTransactionDigestHex,
   deriveWalletsFromMnemonic,
   deriveWalletsFromSecretKey,
   generateNewSolanaMnemonic,
   parseAssetAmount,
+  signAuthMessage,
   signRelicOffline,
+  verifyAuthSignature,
   verifyRelicOffline,
 } from './lib.mjs';
 
@@ -178,4 +185,46 @@ test('direct durable transaction helper embeds valid feePayer and Vault signatur
   const tx = Transaction.from(Buffer.from(txB64, 'base64'));
   assert.equal(tx.feePayer?.toBase58(), alice.vaultAddress);
   assert.equal(tx.verifySignatures(false), true);
+});
+
+test('Mainnet cluster default, Ed25519 API auth verification, and SHA-256 tx/Relic digest helpers', async () => {
+  if (!process.env.SOLANA_CLUSTER && !process.env.NEXT_PUBLIC_SOLANA_CLUSTER) {
+    assert.equal(SOLANA_CLUSTER, 'mainnet-beta');
+    assert.equal(PROTOCOL_NETWORK, 'solana-mainnet');
+  }
+
+  const ts = Date.now();
+  const regMsg = buildRegisterAuthMessage('alice', alice.address, ts);
+  const sig = signAuthMessage(alice.mainKeypair, regMsg);
+  assert.equal(verifyAuthSignature(alice.address, regMsg, sig), true);
+  assert.equal(verifyAuthSignature(BOB_KP.publicKey.toBase58(), regMsg, sig), false);
+  assert.equal(verifyAuthSignature(alice.address, `${regMsg}tampered`, sig), false);
+
+  const claimMsg = buildClaimAuthMessage('RLC-TEST-0001', '5fakeTxSig', alice.address, ts);
+  const claimSig = signAuthMessage(alice.mainKeypair, claimMsg);
+  assert.equal(verifyAuthSignature(alice.address, claimMsg, claimSig), true);
+
+  const txB64 = buildSignedDurableRelicTx({
+    vaultKeypair: alice.vaultKeypair,
+    receiverAddress: BOB_KP.publicKey.toBase58(),
+    asset: 'SOL',
+    amountBaseUnits: parseAssetAmount('0.05', 'SOL'),
+    nonceAccountAddress: NONCE_KP.publicKey.toBase58(),
+    durableNonceValue: FAKE_BLOCKHASH,
+  });
+  const tx = Transaction.from(Buffer.from(txB64, 'base64'));
+  const txDigest = computeTransactionDigestHex(tx);
+  assert.match(txDigest, /^0x[0-9a-f]{64}$/);
+
+  const payload = await signRelicOffline({
+    mainAddress: alice.address,
+    vaultSecretKeyBase58: alice.vaultSecretKeyBase58,
+    receiver: BOB_KP.publicKey.toBase58(),
+    asset: 'SOL',
+    amountBaseUnits: parseAssetAmount('0.05', 'SOL'),
+    nonce: 99n,
+    expiry: BigInt(1_800_000_600),
+  });
+  const relicDigest = computeRelicDigestHex(payload.relic);
+  assert.match(relicDigest, /^0x[0-9a-f]{64}$/);
 });

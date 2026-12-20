@@ -1,14 +1,14 @@
-import type { Connection, Keypair } from '@solana/web3.js';
+import type { Connection, Keypair, Transaction } from '@solana/web3.js';
 
 export type RelicAsset = 'SOL';
+export type SolanaCluster = 'mainnet-beta' | 'devnet';
 
 export const APP_DOMAIN: string;
 export const APP_ORIGIN: string;
 
-export const SOLANA_CLUSTER: 'devnet';
+export const SOLANA_CLUSTER: SolanaCluster;
 export const SOLANA_RPC_URL: string;
 export const SOLANA_EXPLORER_URL: string;
-export const SOLANA_FAUCET_URL: string;
 export const PROTOCOL_NAME: string;
 export const PROTOCOL_VERSION: string;
 export const PROTOCOL_NETWORK: string;
@@ -44,6 +44,11 @@ export interface SolanaRelicPayload {
   durableTxBase64: string | null;
 }
 
+export function getServerSolanaRpcUrl(): string;
+export function getClientSolanaRpcUrl(): string;
+export function getExplorerTxUrl(signature: string): string;
+export function getExplorerAddressUrl(address: string): string;
+
 export function generateNewSolanaMnemonic(): string;
 export function isValidMnemonicPhrase(phrase: string): boolean;
 
@@ -72,6 +77,19 @@ export function parseAssetAmount(amountStr: string, asset?: RelicAsset): bigint;
 export function formatAssetAmount(baseUnits: bigint | string | number, asset?: RelicAsset): string;
 export function hashSha256Hex(input: string | Uint8Array): string;
 export function nonceKey(vaultAddress: string, nonce: string | bigint): string;
+
+export function buildRegisterAuthMessage(username: string, address: string, timestamp: number): string;
+export function buildClaimAuthMessage(
+  relicId: string,
+  claimTx: string,
+  address: string,
+  timestamp: number
+): string;
+export function signAuthMessage(keypair: Keypair, message: string): string;
+export function verifyAuthSignature(address: string, message: string, signatureBase58: string): boolean;
+
+export function computeTransactionDigestHex(tx: Transaction): string;
+export function computeRelicDigestHex(relicBody: SolanaRelicBody): string;
 
 export function signRelicOffline(args: {
   mainAddress?: string;

@@ -152,7 +152,7 @@ export function ArchitectureHorizonSection() {
               <span className="font-medium text-[#6b5e54]">Settlement chain</span>
               <span className="inline-flex items-center gap-1 font-semibold text-[#593a29]">
                 <SolSymbol className="h-3.5 w-3.5" />
-                <span>Solana Devnet</span>
+                <span>Solana Mainnet</span>
               </span>
             </div>
           </div>

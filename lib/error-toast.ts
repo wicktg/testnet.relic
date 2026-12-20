@@ -18,7 +18,10 @@ export function formatShortError(input: unknown): string {
     return 'Not enough SOL balance.';
   }
   if (lower.includes('429') || lower.includes('airdrop') || lower.includes('rate limit')) {
-    return 'Solana faucet busy. Try again shortly.';
+    return 'Solana RPC busy. Try again shortly.';
+  }
+  if (lower.includes('401') || lower.includes('verification') || lower.includes('signature required')) {
+    return 'Wallet verification failed.';
   }
   if (lower.includes('expired') || lower.includes('ttl')) return 'This Relic has already expired.';
   if (lower.includes('already') || lower.includes('replay') || lower.includes('nonce')) {

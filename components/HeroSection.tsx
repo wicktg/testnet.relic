@@ -12,7 +12,7 @@ import { RelicLogo } from './RelicLogo';
 
 const LEFT_NODES = [
   { id: 'shield', title: 'Ed25519 Offline Seal', pos: 'left-[15%] top-[92px]' },
-  { id: 'network', title: 'Solana Devnet', pos: 'left-[5.5%] top-[192px]' },
+  { id: 'network', title: 'Solana Mainnet', pos: 'left-[5.5%] top-[192px]' },
   { id: 'send', title: 'Instant Transfer', pos: 'left-[15.5%] top-[312px]' },
 ];
 
@@ -149,7 +149,7 @@ export function HeroSection() {
                     <div className="flex items-start justify-between">
                       <div>
                         <div className="text-[13px] font-semibold text-white">Offline Vault</div>
-                        <div className="text-[11px] text-white/75">Solana Devnet</div>
+                        <div className="text-[11px] text-white/75">Solana Mainnet</div>
                       </div>
                       <span className="rounded-full bg-white/15 px-2 py-0.5 font-mono-code text-[10px] text-white/90">
                         Active

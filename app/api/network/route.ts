@@ -1,11 +1,12 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { isValidSolanaAddress } from '@shared/relic.mjs';
+import { PROTOCOL_NETWORK, SOLANA_CLUSTER, isValidSolanaAddress } from '@shared/relic.mjs';
 import {
   cleanUsername,
   getDirectoryByAddress,
   getDirectoryUser,
-  getRedisConfig,
   getStorageBackendMode,
+  getSupabaseConfig,
+  isHeliusConfigured,
   listDirectoryUsers,
   listRelics,
   markRelicClaimed,
@@ -21,13 +22,14 @@ export async function GET(req: NextRequest) {
   const type = req.nextUrl.searchParams.get('type') || 'health';
 
   if (type === 'health') {
-    const cfg = getRedisConfig();
     return NextResponse.json({
       ok: true,
-      network: 'solana-devnet',
+      cluster: SOLANA_CLUSTER,
+      network: PROTOCOL_NETWORK,
       assets: ['SOL'],
+      rpcProvider: isHeliusConfigured() ? 'helius' : 'public-rpc',
       storageMode: getStorageBackendMode(),
-      kvSource: cfg?.keySource || null,
+      supabaseConfigured: Boolean(getSupabaseConfig()),
     });
   }
 
@@ -93,7 +95,10 @@ export async function POST(req: NextRequest) {
     const action = String(body.action || '');
 
     if (action === 'register' || ('username' in body && 'address' in body && !('payload' in body))) {
-      const res = await upsertDirectoryUser(String(body.username || ''), String(body.address || ''));
+      const res = await upsertDirectoryUser(String(body.username || ''), String(body.address || ''), {
+        timestamp: Number(body.authTimestamp || 0),
+        signature: String(body.authSignature || ''),
+      });
       if (!res.ok) {
         return NextResponse.json({ error: res.error }, { status: res.status });
       }
@@ -117,11 +122,24 @@ export async function POST(req: NextRequest) {
 
 export async function PATCH(req: NextRequest) {
   try {
-    const body = (await req.json()) as { id?: string; claimTx?: string };
+    const body = (await req.json()) as {
+      id?: string;
+      claimTx?: string;
+      signer?: string;
+      authTimestamp?: number;
+      authSignature?: string;
+    };
     if (!body.id) {
       return NextResponse.json({ error: 'Missing Relic id.' }, { status: 400 });
     }
-    await markRelicClaimed(body.id, body.claimTx);
+    const res = await markRelicClaimed(body.id, body.claimTx, {
+      signer: body.signer,
+      timestamp: body.authTimestamp,
+      signature: body.authSignature,
+    });
+    if (!res.ok) {
+      return NextResponse.json({ error: res.error }, { status: res.status });
+    }
     return NextResponse.json({ ok: true });
   } catch {
     return NextResponse.json({ error: 'Update failed.' }, { status: 400 });

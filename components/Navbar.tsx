@@ -22,7 +22,7 @@ export function Navbar() {
 
         <div className="flex items-center gap-3">
           <span className="hidden rounded-full bg-[#7a543e]/10 px-3 py-1 text-[12px] font-semibold text-[#7a543e] sm:inline-flex">
-            Solana Devnet
+            Solana Mainnet
           </span>
           <Link
             href="/wallet"

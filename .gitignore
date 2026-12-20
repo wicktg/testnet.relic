@@ -12,6 +12,7 @@ lib/forge-std/
 lib/openzeppelin-contracts/
 .env
 .env*
+!.env.example
 keys.json
 .agents/
 skills-lock.json

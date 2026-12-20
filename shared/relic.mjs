@@ -18,14 +18,22 @@ import nacl from 'tweetnacl';
 export const APP_DOMAIN = 'userelic.xyz';
 export const APP_ORIGIN = 'https://userelic.xyz';
 
-export const SOLANA_CLUSTER = 'devnet';
-export const SOLANA_RPC_URL = 'https://api.devnet.solana.com';
+const rawCluster =
+  (typeof process !== 'undefined' &&
+    (process.env?.NEXT_PUBLIC_SOLANA_CLUSTER || process.env?.SOLANA_CLUSTER)) ||
+  'mainnet-beta';
+
+export const SOLANA_CLUSTER = rawCluster === 'devnet' ? 'devnet' : 'mainnet-beta';
+export const SOLANA_RPC_URL =
+  SOLANA_CLUSTER === 'devnet'
+    ? 'https://api.devnet.solana.com'
+    : 'https://api.mainnet-beta.solana.com';
 export const SOLANA_EXPLORER_URL = 'https://explorer.solana.com';
-export const SOLANA_FAUCET_URL = 'https://faucet.solana.com';
 
 export const PROTOCOL_NAME = 'Relic';
 export const PROTOCOL_VERSION = '2';
-export const PROTOCOL_NETWORK = 'solana-devnet';
+export const PROTOCOL_NETWORK =
+  SOLANA_CLUSTER === 'devnet' ? 'solana-devnet' : 'solana-mainnet';
 
 export const SUPPORTED_ASSETS = ['SOL'];
 
@@ -39,6 +47,39 @@ export const ASSET_META = {
 };
 
 export const HARDENED_OFFSET = 0x80000000;
+
+export function getServerSolanaRpcUrl() {
+  if (typeof process !== 'undefined' && process.env) {
+    const explicit = (process.env.SOLANA_RPC_URL || process.env.HELIUS_RPC_URL || '').trim();
+    if (explicit) return explicit;
+    const heliusKey = (process.env.HELIUS_API_KEY || '').trim();
+    if (heliusKey) {
+      return SOLANA_CLUSTER === 'devnet'
+        ? `https://devnet.helius-rpc.com/?api-key=${heliusKey}`
+        : `https://mainnet.helius-rpc.com/?api-key=${heliusKey}`;
+    }
+  }
+  return SOLANA_RPC_URL;
+}
+
+export function getClientSolanaRpcUrl() {
+  if (typeof window !== 'undefined' && window.location?.origin) {
+    return `${window.location.origin}/api/rpc`;
+  }
+  return getServerSolanaRpcUrl();
+}
+
+export function getExplorerTxUrl(signature) {
+  return SOLANA_CLUSTER === 'devnet'
+    ? `${SOLANA_EXPLORER_URL}/tx/${signature}?cluster=devnet`
+    : `${SOLANA_EXPLORER_URL}/tx/${signature}`;
+}
+
+export function getExplorerAddressUrl(address) {
+  return SOLANA_CLUSTER === 'devnet'
+    ? `${SOLANA_EXPLORER_URL}/address/${address}?cluster=devnet`
+    : `${SOLANA_EXPLORER_URL}/address/${address}`;
+}
 
 function concatBytes(...arrays) {
   const total = arrays.reduce((acc, a) => acc + a.length, 0);
@@ -136,7 +177,6 @@ export function deriveWalletsFromSecretKey(secretInput) {
       throw new Error('Bad key length');
     }
   } catch {
-    // Support JSON array private key format [12, 34, ...] too
     if (trimmed.startsWith('[')) {
       const arr = Uint8Array.from(JSON.parse(trimmed));
       mainKeypair = arr.length === 64 ? Keypair.fromSecretKey(arr) : Keypair.fromSeed(arr.slice(0, 32));
@@ -213,6 +253,32 @@ export function hashSha256Hex(input) {
     .join('');
 }
 
+export function buildRegisterAuthMessage(username, address, timestamp) {
+  return `relic:auth:register:${String(username).toLowerCase()}:${String(address)}:${Number(timestamp)}`;
+}
+
+export function buildClaimAuthMessage(relicId, claimTx, address, timestamp) {
+  return `relic:auth:claim:${String(relicId)}:${String(claimTx || '')}:${String(address)}:${Number(timestamp)}`;
+}
+
+export function signAuthMessage(keypair, message) {
+  const bytes = new TextEncoder().encode(String(message));
+  const sig = nacl.sign.detached(bytes, keypair.secretKey);
+  return bs58.encode(sig);
+}
+
+export function verifyAuthSignature(address, message, signatureBase58) {
+  try {
+    if (!isValidSolanaAddress(address) || !signatureBase58) return false;
+    const msgBytes = new TextEncoder().encode(String(message));
+    const sigBytes = bs58.decode(String(signatureBase58).trim());
+    const pubBytes = bs58.decode(normalizeSolanaAddress(address));
+    return nacl.sign.detached.verify(msgBytes, sigBytes, pubBytes);
+  } catch {
+    return false;
+  }
+}
+
 export function canonicalRelicBytes(relic) {
   const canonical = JSON.stringify({
     protocol: PROTOCOL_NAME,
@@ -229,6 +295,15 @@ export function canonicalRelicBytes(relic) {
     expiry: String(relic.expiry),
   });
   return new TextEncoder().encode(canonical);
+}
+
+export function computeTransactionDigestHex(tx) {
+  const msgBytes = tx.serializeMessage();
+  return `0x${hashSha256Hex(msgBytes)}`;
+}
+
+export function computeRelicDigestHex(relicBody) {
+  return `0x${hashSha256Hex(canonicalRelicBytes(relicBody))}`;
 }
 
 export function relicFingerprint(canonicalBytes) {
@@ -448,7 +523,7 @@ export async function verifyRelicOffline(
   };
 }
 
-export function getSolanaConnection(rpcUrl = SOLANA_RPC_URL) {
+export function getSolanaConnection(rpcUrl = getClientSolanaRpcUrl()) {
   return new Connection(rpcUrl, 'confirmed');
 }
 

@@ -33,7 +33,7 @@ export function ClosingShowcaseSection() {
               <span>Open Mobile Wallet</span>
             </Link>
             <a
-              href="https://explorer.solana.com/?cluster=devnet"
+              href="https://explorer.solana.com"
               target="_blank"
               rel="noreferrer"
               className="inline-flex items-center gap-2 rounded-full border border-white/80 bg-white/90 px-5 py-2.5 text-[13px] font-semibold text-[#472d1f] shadow-lg backdrop-blur-md transition hover:bg-white"

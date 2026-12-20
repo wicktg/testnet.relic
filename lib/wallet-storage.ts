@@ -1,13 +1,20 @@
 import type { Keypair } from '@solana/web3.js';
+import { pbkdf2 } from '@noble/hashes/pbkdf2.js';
+import { sha256 } from '@noble/hashes/sha2.js';
+import nacl from 'tweetnacl';
+import bs58 from 'bs58';
 import {
   type RelicAsset,
   type SolanaRelicPayload,
+  buildClaimAuthMessage,
+  buildRegisterAuthMessage,
   deriveWalletsFromMnemonic,
   deriveWalletsFromSecretKey,
   generateNewSolanaMnemonic,
   hashSha256Hex,
   isValidMnemonicPhrase,
   isValidSolanaAddress,
+  signAuthMessage,
 } from '@shared/relic.mjs';
 import {
   dbClearAll,
@@ -96,12 +103,91 @@ const KEYS = {
   sent: 'relic:sol:sent:v2',
   pwHash: 'relic:sol:pw_hash:v2',
   pwSalt: 'relic:sol:pw_salt:v2',
+  vaultCipher: 'relic:sol:vault_cipher:v3',
+  publicMeta: 'relic:sol:public_meta:v3',
   notifications: 'relic:sol:notifications:v2',
   cachedBalances: 'relic:sol:cached_balances:v2',
   balanceHistory: 'relic:sol:balance_history:v2',
   vaultNonce: 'relic:sol:vault_nonce:v2',
   recentRecipients: 'relic:sol:recent_recipients:v2',
 };
+
+const SESSION_KEYS = {
+  secretKey: 'relic:sol:sess_sk:v3',
+  mnemonic: 'relic:sol:sess_mn:v3',
+  boxKey: 'relic:sol:sess_bk:v3',
+};
+
+let memoryActiveKeypairSecrets: { secretKeyBase58?: string; mnemonic?: string; boxKeyB58?: string } = {};
+
+function deriveVaultBoxKey(pw: string, saltHex: string): Uint8Array {
+  return pbkdf2(sha256, new TextEncoder().encode(pw), new TextEncoder().encode(saltHex), {
+    c: 40_000,
+    dkLen: 32,
+  });
+}
+
+function getSessionValue(sessKey: string, lsFallbackKey?: string): string | null {
+  try {
+    const s = sessionStorage.getItem(sessKey);
+    if (s) return s;
+  } catch {
+    // Ignore sessionStorage restriction
+  }
+  return lsFallbackKey ? localStorage.getItem(lsFallbackKey) : null;
+}
+
+function setSessionSecrets(sk: string, mnemonic?: string, boxKeyBytes?: Uint8Array): void {
+  memoryActiveKeypairSecrets.secretKeyBase58 = sk;
+  memoryActiveKeypairSecrets.mnemonic = mnemonic;
+  if (boxKeyBytes) {
+    memoryActiveKeypairSecrets.boxKeyB58 = bs58.encode(boxKeyBytes);
+  }
+  try {
+    sessionStorage.setItem(SESSION_KEYS.secretKey, sk);
+    if (mnemonic) sessionStorage.setItem(SESSION_KEYS.mnemonic, mnemonic);
+    else sessionStorage.removeItem(SESSION_KEYS.mnemonic);
+    if (boxKeyBytes) sessionStorage.setItem(SESSION_KEYS.boxKey, bs58.encode(boxKeyBytes));
+  } catch {
+    // Fallback if sessionStorage disabled
+  }
+}
+
+function sealVaultWithKeyBytes(boxKeyBytes: Uint8Array): void {
+  const sk = memoryActiveKeypairSecrets.secretKeyBase58 || getSessionValue(SESSION_KEYS.secretKey, KEYS.secretKey);
+  if (!sk) return;
+  const mnemonic =
+    memoryActiveKeypairSecrets.mnemonic || getSessionValue(SESSION_KEYS.mnemonic, KEYS.mnemonic) || undefined;
+  const payload = JSON.stringify({ secretKeyBase58: sk, mnemonic: mnemonic || null });
+  const nonce = nacl.randomBytes(nacl.secretbox.nonceLength);
+  const sealed = nacl.secretbox(new TextEncoder().encode(payload), nonce, boxKeyBytes);
+  const cipherJson = JSON.stringify({
+    v: 3,
+    nonce: bs58.encode(nonce),
+    box: bs58.encode(sealed),
+  });
+  localStorage.setItem(KEYS.vaultCipher, cipherJson);
+  void dbSetKv(KEYS.vaultCipher, cipherJson);
+  // Remove plaintext secrets from disk once sealed into cipher
+  localStorage.removeItem(KEYS.secretKey);
+  localStorage.removeItem(KEYS.mnemonic);
+  void dbDeleteKv(KEYS.secretKey);
+  void dbDeleteKv(KEYS.mnemonic);
+}
+
+export function getSavedPublicAddress(): string | null {
+  try {
+    const raw = localStorage.getItem(KEYS.publicMeta);
+    if (raw) {
+      const p = JSON.parse(raw) as { address?: string };
+      if (p.address && isValidSolanaAddress(p.address)) return p.address;
+    }
+  } catch {
+    // Ignore parse error
+  }
+  const active = getSavedWallet();
+  return active?.address || null;
+}
 
 function readJson<T>(key: string, fallback: T): T {
   try {
@@ -159,12 +245,21 @@ export function createMnemonicDraft(): MnemonicDraft {
 
 export function commitCreatedWallet(mnemonic: string, secretKeyBase58: string): WalletRecord {
   const derived = deriveWalletsFromMnemonic(mnemonic);
-  localStorage.setItem(KEYS.secretKey, secretKeyBase58);
-  localStorage.setItem(KEYS.mnemonic, derived.mnemonic);
+  const pubMeta = JSON.stringify({ address: derived.address, vaultAddress: derived.vaultAddress });
+  localStorage.setItem(KEYS.publicMeta, pubMeta);
   localStorage.setItem(KEYS.walletOpened, '1');
-  void dbSetKv(KEYS.secretKey, secretKeyBase58);
-  void dbSetKv(KEYS.mnemonic, derived.mnemonic);
+  void dbSetKv(KEYS.publicMeta, pubMeta);
   void dbSetKv(KEYS.walletOpened, '1');
+
+  setSessionSecrets(secretKeyBase58, derived.mnemonic);
+  const activeBoxB58 = memoryActiveKeypairSecrets.boxKeyB58 || getSessionValue(SESSION_KEYS.boxKey);
+  if (activeBoxB58) {
+    sealVaultWithKeyBytes(bs58.decode(activeBoxB58));
+  } else {
+    localStorage.setItem(KEYS.secretKey, secretKeyBase58);
+    localStorage.setItem(KEYS.mnemonic, derived.mnemonic);
+  }
+
   return {
     address: derived.address,
     vaultAddress: derived.vaultAddress,
@@ -209,12 +304,21 @@ export function importWalletSecret(
   }
 
   const derived = deriveWalletsFromSecretKey(trimmed);
-  localStorage.setItem(KEYS.secretKey, derived.secretKeyBase58);
-  localStorage.removeItem(KEYS.mnemonic);
+  const pubMeta = JSON.stringify({ address: derived.address, vaultAddress: derived.vaultAddress });
+  localStorage.setItem(KEYS.publicMeta, pubMeta);
   localStorage.setItem(KEYS.walletOpened, '1');
-  void dbSetKv(KEYS.secretKey, derived.secretKeyBase58);
-  void dbDeleteKv(KEYS.mnemonic);
+  void dbSetKv(KEYS.publicMeta, pubMeta);
   void dbSetKv(KEYS.walletOpened, '1');
+
+  setSessionSecrets(derived.secretKeyBase58, undefined);
+  const activeBoxB58 = memoryActiveKeypairSecrets.boxKeyB58 || getSessionValue(SESSION_KEYS.boxKey);
+  if (activeBoxB58) {
+    sealVaultWithKeyBytes(bs58.decode(activeBoxB58));
+  } else {
+    localStorage.setItem(KEYS.secretKey, derived.secretKeyBase58);
+    localStorage.removeItem(KEYS.mnemonic);
+  }
+
   return {
     address: derived.address,
     vaultAddress: derived.vaultAddress,
@@ -226,7 +330,7 @@ export function importWalletSecret(
 }
 
 export function hasWalletSetup(): boolean {
-  const sk = localStorage.getItem(KEYS.secretKey);
+  const sk = memoryActiveKeypairSecrets.secretKeyBase58 || getSessionValue(SESSION_KEYS.secretKey, KEYS.secretKey);
   const opened = localStorage.getItem(KEYS.walletOpened) === '1';
   if (!opened || !sk) return false;
   try {
@@ -238,8 +342,9 @@ export function hasWalletSetup(): boolean {
 }
 
 export function getSavedWallet(): WalletRecord | null {
-  const mnemonic = localStorage.getItem(KEYS.mnemonic) || undefined;
-  const sk = localStorage.getItem(KEYS.secretKey);
+  const mnemonic =
+    memoryActiveKeypairSecrets.mnemonic || getSessionValue(SESSION_KEYS.mnemonic, KEYS.mnemonic) || undefined;
+  const sk = memoryActiveKeypairSecrets.secretKeyBase58 || getSessionValue(SESSION_KEYS.secretKey, KEYS.secretKey);
   if (!sk) return null;
   try {
     if (mnemonic && isValidMnemonicPhrase(mnemonic)) {
@@ -269,7 +374,22 @@ export function getSavedWallet(): WalletRecord | null {
 }
 
 export function lockWalletSession(): void {
+  memoryActiveKeypairSecrets = {};
+  try {
+    sessionStorage.removeItem(SESSION_KEYS.secretKey);
+    sessionStorage.removeItem(SESSION_KEYS.mnemonic);
+    sessionStorage.removeItem(SESSION_KEYS.boxKey);
+  } catch {
+    // Ignore sessionStorage error
+  }
   localStorage.removeItem(KEYS.walletOpened);
+  // If encrypted vault exists, wipe any plaintext remnant on lock
+  if (localStorage.getItem(KEYS.vaultCipher)) {
+    localStorage.removeItem(KEYS.secretKey);
+    localStorage.removeItem(KEYS.mnemonic);
+    void dbDeleteKv(KEYS.secretKey);
+    void dbDeleteKv(KEYS.mnemonic);
+  }
   void dbDeleteKv(KEYS.walletOpened);
 }
 
@@ -438,7 +558,8 @@ export function saveLocalDirectoryEntry(username: string, address: string): void
 
 export async function saveAndRegisterUsername(
   username: string,
-  address: string
+  address: string,
+  signerKeypair?: Keypair
 ): Promise<{ ok: boolean; username: string; error?: string }> {
   const clean = normalizeUsername(username);
   const err = validateUsername(clean);
@@ -450,15 +571,30 @@ export async function saveAndRegisterUsername(
     return { ok: false, username: clean, error: 'Username is already taken.' };
   }
 
+  const kp = signerKeypair || getSavedWallet()?.mainKeypair;
+  const authTimestamp = Date.now();
+  const authSignature = kp
+    ? signAuthMessage(kp, buildRegisterAuthMessage(clean, address, authTimestamp))
+    : '';
+
   try {
     const res = await fetch('/api/network', {
       method: 'POST',
       cache: 'no-store',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ action: 'register', username: clean, address }),
+      body: JSON.stringify({
+        action: 'register',
+        username: clean,
+        address,
+        authTimestamp,
+        authSignature,
+      }),
     });
     if (res.status === 409) {
       return { ok: false, username: clean, error: 'Username is already taken.' };
+    }
+    if (res.status === 401) {
+      return { ok: false, username: clean, error: 'Wallet verification failed.' };
     }
   } catch {
     // Offline-safe
@@ -739,13 +875,31 @@ export async function syncIncomingRelicsFromServer(myAddress: string): Promise<{
   }
 }
 
-export async function markServerRelicClaimed(id: string, claimTx?: string): Promise<void> {
+export async function markServerRelicClaimed(
+  id: string,
+  claimTx?: string,
+  signerKeypair?: Keypair
+): Promise<void> {
   try {
+    const kp = signerKeypair || getSavedWallet()?.mainKeypair;
+    const authTimestamp = Date.now();
+    const signer = kp ? kp.publicKey.toBase58() : '';
+    const authSignature = kp
+      ? signAuthMessage(kp, buildClaimAuthMessage(id, claimTx || '', signer, authTimestamp))
+      : '';
+
     await fetch('/api/network', {
       method: 'PATCH',
       cache: 'no-store',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ id, status: 'claimed', claimTx }),
+      body: JSON.stringify({
+        id,
+        status: 'claimed',
+        claimTx,
+        signer,
+        authTimestamp,
+        authSignature,
+      }),
     });
   } catch {
     // Offline-tolerant
@@ -860,24 +1014,70 @@ export function setWalletPassword(pw: string): void {
   const err = validatePassword(pw);
   if (err) throw new Error(err);
   const salt = makeSaltHex();
-  const hash = hashSha256Hex(`${salt}:${pw}`);
+  const boxKeyBytes = deriveVaultBoxKey(pw, salt);
+  const hash = hashSha256Hex(`${salt}:${bs58.encode(boxKeyBytes)}`);
   localStorage.setItem(KEYS.pwSalt, salt);
   localStorage.setItem(KEYS.pwHash, hash);
   void dbSetKv(KEYS.pwSalt, salt);
   void dbSetKv(KEYS.pwHash, hash);
+
+  memoryActiveKeypairSecrets.boxKeyB58 = bs58.encode(boxKeyBytes);
+  try {
+    sessionStorage.setItem(SESSION_KEYS.boxKey, memoryActiveKeypairSecrets.boxKeyB58);
+  } catch {
+    // Ignore sessionStorage error
+  }
+  sealVaultWithKeyBytes(boxKeyBytes);
 }
 
 export function verifyWalletPassword(pw: string): boolean {
   const salt = localStorage.getItem(KEYS.pwSalt);
   const hash = localStorage.getItem(KEYS.pwHash);
   if (!salt || !hash || !pw) return false;
-  return hashSha256Hex(`${salt}:${pw}`) === hash;
+  // Support PBKDF2-backed hashes (current) and legacy SHA-256 salted hashes seamlessly
+  if (hashSha256Hex(`${salt}:${pw}`) === hash) return true;
+  const boxKeyBytes = deriveVaultBoxKey(pw, salt);
+  return hashSha256Hex(`${salt}:${bs58.encode(boxKeyBytes)}`) === hash;
 }
 
 export function unlockWalletWithPassword(pw: string): WalletRecord {
   if (!verifyWalletPassword(pw)) {
     throw new Error('Incorrect password. Please try again.');
   }
+
+  const salt = localStorage.getItem(KEYS.pwSalt) || '';
+  const boxKeyBytes = deriveVaultBoxKey(pw, salt);
+
+  // Decrypt sealed cipher if present
+  const cipherRaw = localStorage.getItem(KEYS.vaultCipher);
+  if (cipherRaw) {
+    try {
+      const parsed = JSON.parse(cipherRaw) as { nonce: string; box: string };
+      const openedBytes = nacl.secretbox.open(
+        bs58.decode(parsed.box),
+        bs58.decode(parsed.nonce),
+        boxKeyBytes
+      );
+      if (openedBytes) {
+        const secrets = JSON.parse(new TextDecoder().decode(openedBytes)) as {
+          secretKeyBase58: string;
+          mnemonic?: string | null;
+        };
+        setSessionSecrets(secrets.secretKeyBase58, secrets.mnemonic || undefined, boxKeyBytes);
+      }
+    } catch {
+      // Fallback to migration if legacy key still stored
+    }
+  } else {
+    // Migrate legacy plaintext storage into encrypted cipher seamlessly on unlock
+    const legacySk = localStorage.getItem(KEYS.secretKey);
+    const legacyMn = localStorage.getItem(KEYS.mnemonic) || undefined;
+    if (legacySk) {
+      setSessionSecrets(legacySk, legacyMn, boxKeyBytes);
+      sealVaultWithKeyBytes(boxKeyBytes);
+    }
+  }
+
   const saved = getSavedWallet();
   if (!saved) {
     throw new Error('No saved wallet found on this device.');
@@ -888,6 +1088,14 @@ export function unlockWalletWithPassword(pw: string): WalletRecord {
 }
 
 export function resetAllWalletData(): void {
+  memoryActiveKeypairSecrets = {};
+  try {
+    sessionStorage.removeItem(SESSION_KEYS.secretKey);
+    sessionStorage.removeItem(SESSION_KEYS.mnemonic);
+    sessionStorage.removeItem(SESSION_KEYS.boxKey);
+  } catch {
+    // Ignore sessionStorage error
+  }
   Object.values(KEYS).forEach((key) => {
     localStorage.removeItem(key);
   });
@@ -959,6 +1167,8 @@ export async function hydrateLocalDatabase(): Promise<{
     const mirrorKeys = [
       KEYS.secretKey,
       KEYS.mnemonic,
+      KEYS.vaultCipher,
+      KEYS.publicMeta,
       KEYS.walletOpened,
       KEYS.username,
       KEYS.relicCounter,
@@ -967,6 +1177,7 @@ export async function hydrateLocalDatabase(): Promise<{
       KEYS.cachedBalances,
       KEYS.balanceHistory,
       KEYS.vaultNonce,
+      KEYS.recentRecipients,
     ];
     for (const k of mirrorKeys) {
       const val = localStorage.getItem(k);

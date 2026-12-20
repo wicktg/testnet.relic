@@ -1,7 +1,20 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { isValidSolanaAddress, normalizeSolanaAddress, type RelicAsset } from '@shared/relic.mjs';
+import { createClient, type SupabaseClient } from '@supabase/supabase-js';
+import {
+  type RelicAsset,
+  type SolanaRelicPayload,
+  buildClaimAuthMessage,
+  buildRegisterAuthMessage,
+  getServerSolanaRpcUrl,
+  getSolanaConnection,
+  isValidSolanaAddress,
+  nonceKey,
+  normalizeSolanaAddress,
+  verifyAuthSignature,
+  verifyRelicOffline,
+} from '@shared/relic.mjs';
 
 export interface DirectoryUser {
   username: string;
@@ -24,7 +37,7 @@ export interface RelayedRelic {
   createdAt: number;
 }
 
-export type StorageBackendMode = 'redis' | 'local-file' | 'ephemeral';
+export type StorageBackendMode = 'supabase' | 'redis' | 'local-file' | 'ephemeral';
 
 interface StoreShape {
   users: Record<string, DirectoryUser>;
@@ -32,12 +45,58 @@ interface StoreShape {
   lastRelicNumber: number;
 }
 
-const MEMORY_GLOBAL = globalThis as typeof globalThis & { __relicSolanaServerStore?: StoreShape };
+const MEMORY_GLOBAL = globalThis as typeof globalThis & {
+  __relicSolanaServerStore?: StoreShape;
+  __relicSupabaseAdmin?: { url: string; key: string; client: SupabaseClient };
+};
 
 const REDIS_USERS_KEY = 'relic:sol:v1:users';
 const REDIS_ADDRS_KEY = 'relic:sol:v1:addrs';
 const REDIS_RELICS_KEY = 'relic:sol:v1:relics';
 const REDIS_LAST_NUM_KEY = 'relic:sol:v1:last_num';
+
+const AUTH_MAX_SKEW_MS = 5 * 60_000;
+
+export function getSupabaseConfig(): { url: string; serviceKey: string } | null {
+  const url = (
+    process.env.SUPABASE_URL ||
+    process.env.NEXT_PUBLIC_SUPABASE_URL ||
+    ''
+  )
+    .trim()
+    .replace(/\/+$/, '');
+  const serviceKey = (
+    process.env.SUPABASE_SERVICE_ROLE_KEY ||
+    process.env.SUPABASE_SECRET_KEY ||
+    ''
+  ).trim();
+
+  if (url && serviceKey) {
+    return { url, serviceKey };
+  }
+  return null;
+}
+
+function getSupabaseAdmin(): SupabaseClient | null {
+  const cfg = getSupabaseConfig();
+  if (!cfg) return null;
+  if (
+    MEMORY_GLOBAL.__relicSupabaseAdmin &&
+    MEMORY_GLOBAL.__relicSupabaseAdmin.url === cfg.url &&
+    MEMORY_GLOBAL.__relicSupabaseAdmin.key === cfg.serviceKey
+  ) {
+    return MEMORY_GLOBAL.__relicSupabaseAdmin.client;
+  }
+  const client = createClient(cfg.url, cfg.serviceKey, {
+    auth: {
+      persistSession: false,
+      autoRefreshToken: false,
+      detectSessionInUrl: false,
+    },
+  });
+  MEMORY_GLOBAL.__relicSupabaseAdmin = { url: cfg.url, key: cfg.serviceKey, client };
+  return client;
+}
 
 export function getRedisConfig(): { url: string; token: string; keySource: string } | null {
   const candidates: Array<[string, string]> = [
@@ -69,9 +128,14 @@ export function getRedisConfig(): { url: string; token: string; keySource: strin
 }
 
 export function getStorageBackendMode(): StorageBackendMode {
+  if (getSupabaseConfig()) return 'supabase';
   if (getRedisConfig()) return 'redis';
   if (process.env.VERCEL) return 'ephemeral';
   return 'local-file';
+}
+
+export function isHeliusConfigured(): boolean {
+  return Boolean((process.env.HELIUS_API_KEY || process.env.HELIUS_RPC_URL || '').trim());
 }
 
 async function redisExec<T = unknown>(args: Array<string | number>): Promise<T> {
@@ -189,9 +253,41 @@ function parseHgetallPairs(raw: unknown): Record<string, string> {
   return out;
 }
 
+function mapSupabaseRelicRow(row: Record<string, unknown>): RelayedRelic {
+  return {
+    id: String(row.id),
+    relicName: String(row.relic_name),
+    relicNumber: Number(row.relic_number || 0),
+    asset: 'SOL',
+    sender: String(row.sender),
+    receiver: String(row.receiver),
+    receiverUsername: row.receiver_username ? String(row.receiver_username) : undefined,
+    amountBaseUnits: String(row.amount_base_units || '0'),
+    payload: (row.payload || {}) as Record<string, unknown>,
+    status: row.status === 'claimed' ? 'claimed' : 'pending',
+    claimTx: row.claim_tx ? String(row.claim_tx) : undefined,
+    createdAt: Number(row.created_at || 0),
+  };
+}
+
 export async function getDirectoryUser(usernameRaw: string): Promise<DirectoryUser | null> {
   const username = cleanUsername(usernameRaw);
   if (!username) return null;
+
+  const sb = getSupabaseAdmin();
+  if (sb) {
+    const { data, error } = await sb
+      .from('relic_users')
+      .select('username, address, updated_at')
+      .eq('username', username)
+      .maybeSingle();
+    if (error || !data) return null;
+    return {
+      username: String(data.username),
+      address: String(data.address),
+      updatedAt: Number(data.updated_at || Date.now()),
+    };
+  }
 
   if (getRedisConfig()) {
     const raw = await redisExec<string | null>(['HGET', REDIS_USERS_KEY, username]);
@@ -211,6 +307,21 @@ export async function getDirectoryByAddress(addressRaw: string): Promise<Directo
   if (!isValidSolanaAddress(addressRaw)) return null;
   const norm = normalizeSolanaAddress(addressRaw);
 
+  const sb = getSupabaseAdmin();
+  if (sb) {
+    const { data, error } = await sb
+      .from('relic_users')
+      .select('username, address, updated_at')
+      .eq('address', norm)
+      .maybeSingle();
+    if (error || !data) return null;
+    return {
+      username: String(data.username),
+      address: String(data.address),
+      updatedAt: Number(data.updated_at || Date.now()),
+    };
+  }
+
   if (getRedisConfig()) {
     const username = await redisExec<string | null>(['HGET', REDIS_ADDRS_KEY, norm]);
     if (!username) return null;
@@ -223,6 +334,21 @@ export async function getDirectoryByAddress(addressRaw: string): Promise<Directo
 }
 
 export async function listDirectoryUsers(): Promise<DirectoryUser[]> {
+  const sb = getSupabaseAdmin();
+  if (sb) {
+    const { data, error } = await sb
+      .from('relic_users')
+      .select('username, address, updated_at')
+      .order('updated_at', { ascending: false })
+      .limit(200);
+    if (error || !data) return [];
+    return data.map((row) => ({
+      username: String(row.username),
+      address: String(row.address),
+      updatedAt: Number(row.updated_at || Date.now()),
+    }));
+  }
+
   if (getRedisConfig()) {
     const raw = await redisExec(['HGETALL', REDIS_USERS_KEY]);
     const pairs = parseHgetallPairs(raw);
@@ -242,7 +368,8 @@ export async function listDirectoryUsers(): Promise<DirectoryUser[]> {
 
 export async function upsertDirectoryUser(
   usernameRaw: string,
-  addressRaw: string
+  addressRaw: string,
+  auth?: { timestamp?: number; signature?: string }
 ): Promise<{ ok: true; username: string; address: string } | { ok: false; status: number; error: string }> {
   const username = cleanUsername(usernameRaw);
   const addressTrimmed = String(addressRaw || '').trim();
@@ -255,11 +382,57 @@ export async function upsertDirectoryUser(
   }
 
   const normalizedAddr = normalizeSolanaAddress(addressTrimmed);
+
+  // Cryptographic ownership proof: verify wallet signature before registering or mutating a handle
+  const ts = Number(auth?.timestamp || 0);
+  const sig = String(auth?.signature || '').trim();
+  if (!ts || !sig || Math.abs(Date.now() - ts) > AUTH_MAX_SKEW_MS) {
+    return { ok: false, status: 401, error: 'Wallet signature required to register username.' };
+  }
+  const msg = buildRegisterAuthMessage(username, normalizedAddr, ts);
+  if (!verifyAuthSignature(normalizedAddr, msg, sig)) {
+    return { ok: false, status: 401, error: 'Invalid wallet authentication signature.' };
+  }
+
   const record: DirectoryUser = {
     username,
     address: normalizedAddr,
     updatedAt: Date.now(),
   };
+
+  const sb = getSupabaseAdmin();
+  if (sb) {
+    const { data: existingByName } = await sb
+      .from('relic_users')
+      .select('username, address')
+      .eq('username', username)
+      .maybeSingle();
+
+    if (existingByName && existingByName.address !== normalizedAddr) {
+      return { ok: false, status: 409, error: 'Username is already taken.' };
+    }
+
+    // Remove previous handle owned by this address if switching handles
+    await sb
+      .from('relic_users')
+      .delete()
+      .eq('address', normalizedAddr)
+      .neq('username', username);
+
+    const { error } = await sb.from('relic_users').upsert(
+      {
+        username,
+        address: normalizedAddr,
+        updated_at: record.updatedAt,
+      },
+      { onConflict: 'username' }
+    );
+
+    if (error) {
+      return { ok: false, status: 500, error: 'Could not save username to database.' };
+    }
+    return { ok: true, username, address: normalizedAddr };
+  }
 
   if (getRedisConfig()) {
     const [existingUserRaw, prevUsername] = (await redisPipeline([
@@ -317,6 +490,33 @@ export async function listRelics(filters?: {
       ? normalizeSolanaAddress(filters.sender)
       : null;
 
+  const sb = getSupabaseAdmin();
+  if (sb) {
+    let query = sb
+      .from('relic_transfers')
+      .select('*')
+      .order('created_at', { ascending: false })
+      .limit(60);
+
+    if (receiverNorm) query = query.eq('receiver', receiverNorm);
+    if (senderNorm) query = query.eq('sender', senderNorm);
+
+    const [{ data: rows }, { data: maxRow }] = await Promise.all([
+      query,
+      sb
+        .from('relic_transfers')
+        .select('relic_number')
+        .order('relic_number', { ascending: false })
+        .limit(1)
+        .maybeSingle(),
+    ]);
+
+    return {
+      relics: (rows || []).map((r) => mapSupabaseRelicRow(r as Record<string, unknown>)),
+      lastRelicNumber: Number(maxRow?.relic_number || 0),
+    };
+  }
+
   if (getRedisConfig()) {
     const [rawRelics, rawLastNum] = (await redisPipeline([
       ['HGETALL', REDIS_RELICS_KEY],
@@ -370,22 +570,73 @@ export async function saveRelayedRelic(
     return { ok: false, status: 400, error: 'Invalid Solana sender or receiver address.' };
   }
 
-  const asset: RelicAsset = 'SOL';
+  const payload = body.payload as unknown as SolanaRelicPayload;
+  const check = await verifyRelicOffline(payload, { minTtlSeconds: 0 });
+  if (!check.valid) {
+    return { ok: false, status: 403, error: check.reason || 'Invalid Relic signature.' };
+  }
+
+  const senderNorm = normalizeSolanaAddress(body.sender);
+  const receiverNorm = normalizeSolanaAddress(body.receiver);
+  if (
+    normalizeSolanaAddress(payload.relic.sender) !== senderNorm ||
+    normalizeSolanaAddress(payload.relic.receiver) !== receiverNorm
+  ) {
+    return { ok: false, status: 400, error: 'Relic metadata mismatch.' };
+  }
+
+  const expectedId = nonceKey(payload.relic.vault, payload.relic.nonce);
+  const entryId = String(body.id) === payload.fingerprint ? expectedId : String(body.id);
+  if (entryId !== expectedId) {
+    return { ok: false, status: 400, error: 'Invalid Relic nonce identifier.' };
+  }
+
   const num = typeof body.relicNumber === 'number' ? body.relicNumber : Date.now() % 9000;
   const entry: RelayedRelic = {
-    id: body.id,
+    id: entryId,
     relicName: body.relicName,
     relicNumber: num,
-    asset,
-    sender: normalizeSolanaAddress(body.sender),
-    receiver: normalizeSolanaAddress(body.receiver),
+    asset: 'SOL',
+    sender: senderNorm,
+    receiver: receiverNorm,
     receiverUsername: body.receiverUsername,
-    amountBaseUnits: String(body.amountBaseUnits || '0'),
+    amountBaseUnits: String(payload.relic.amount),
     payload: body.payload,
-    status: body.status === 'claimed' ? 'claimed' : 'pending',
-    claimTx: body.claimTx,
+    status: 'pending',
+    claimTx: undefined,
     createdAt: body.createdAt || Date.now(),
   };
+
+  const sb = getSupabaseAdmin();
+  if (sb) {
+    const { data: existing } = await sb
+      .from('relic_transfers')
+      .select('id')
+      .eq('id', entry.id)
+      .maybeSingle();
+
+    if (!existing) {
+      const { error } = await sb.from('relic_transfers').insert({
+        id: entry.id,
+        relic_name: entry.relicName,
+        relic_number: entry.relicNumber,
+        asset: 'SOL',
+        sender: entry.sender,
+        receiver: entry.receiver,
+        receiver_username: entry.receiverUsername || null,
+        amount_base_units: entry.amountBaseUnits,
+        payload: entry.payload,
+        status: entry.status,
+        claim_tx: null,
+        created_at: entry.createdAt,
+        claimed_at: null,
+      });
+      if (error) {
+        return { ok: false, status: 500, error: 'Failed to store Relic in Supabase.' };
+      }
+    }
+    return { ok: true };
+  }
 
   if (getRedisConfig()) {
     const [existingRaw, rawLastNum] = (await redisPipeline([
@@ -416,25 +667,115 @@ export async function saveRelayedRelic(
   return { ok: true };
 }
 
-export async function markRelicClaimed(id: string, claimTx?: string): Promise<void> {
-  if (!id) return;
+async function getStoredRelicById(id: string): Promise<RelayedRelic | null> {
+  const sb = getSupabaseAdmin();
+  if (sb) {
+    const { data } = await sb.from('relic_transfers').select('*').eq('id', id).maybeSingle();
+    return data ? mapSupabaseRelicRow(data as Record<string, unknown>) : null;
+  }
 
   if (getRedisConfig()) {
-    const existingRaw = await redisExec<string | null>(['HGET', REDIS_RELICS_KEY, id]);
-    if (existingRaw) {
-      try {
-        const parsed = JSON.parse(existingRaw) as RelayedRelic;
-        const updated: RelayedRelic = {
-          ...parsed,
-          status: 'claimed',
-          claimTx: claimTx || parsed.claimTx,
-        };
-        await redisExec(['HSET', REDIS_RELICS_KEY, id, JSON.stringify(updated)]);
-      } catch {
-        // Ignore parse failure
-      }
+    const raw = await redisExec<string | null>(['HGET', REDIS_RELICS_KEY, id]);
+    if (!raw) return null;
+    try {
+      return JSON.parse(raw) as RelayedRelic;
+    } catch {
+      return null;
     }
-    return;
+  }
+
+  const store = readLocalFallbackStore();
+  return store.relics.find((r) => r.id === id) || null;
+}
+
+async function verifyOnChainClaimTx(claimTx: string, relic: RelayedRelic): Promise<boolean> {
+  try {
+    const conn = getSolanaConnection(getServerSolanaRpcUrl());
+    const tx = await conn.getTransaction(claimTx, {
+      commitment: 'confirmed',
+      maxSupportedTransactionVersion: 0,
+    });
+    if (!tx || tx.meta?.err) return false;
+    const keys = tx.transaction.message.getAccountKeys().staticAccountKeys.map((k) => k.toBase58());
+    const payload = relic.payload as unknown as SolanaRelicPayload;
+    const vaultAddr = payload?.relic?.vault;
+    return keys.includes(relic.receiver) && (!vaultAddr || keys.includes(vaultAddr));
+  } catch {
+    return false;
+  }
+}
+
+export async function markRelicClaimed(
+  id: string,
+  claimTx?: string,
+  auth?: { signer?: string; timestamp?: number; signature?: string }
+): Promise<{ ok: true } | { ok: false; status: number; error: string }> {
+  if (!id) return { ok: false, status: 400, error: 'Missing Relic id.' };
+
+  const existing = await getStoredRelicById(id);
+  if (!existing) {
+    return { ok: false, status: 404, error: 'Relic not found.' };
+  }
+  if (existing.status === 'claimed') {
+    return { ok: true };
+  }
+
+  const payload = existing.payload as unknown as SolanaRelicPayload;
+  const vaultAddr = payload?.relic?.vault;
+  const allowedSigners = [existing.receiver, existing.sender, vaultAddr].filter(Boolean) as string[];
+
+  let authorized = false;
+
+  // 1. Verify signed claim proof from receiver, sender, or vault
+  const ts = Number(auth?.timestamp || 0);
+  const sig = String(auth?.signature || '').trim();
+  const signer = auth?.signer && isValidSolanaAddress(auth.signer) ? normalizeSolanaAddress(auth.signer) : '';
+  if (
+    signer &&
+    allowedSigners.includes(signer) &&
+    ts &&
+    Math.abs(Date.now() - ts) <= AUTH_MAX_SKEW_MS
+  ) {
+    const msg = buildClaimAuthMessage(id, claimTx || '', signer, ts);
+    if (verifyAuthSignature(signer, msg, sig)) {
+      authorized = true;
+    }
+  }
+
+  // 2. Or verify on-chain settlement directly against Solana Helius RPC
+  if (!authorized && claimTx) {
+    authorized = await verifyOnChainClaimTx(claimTx, existing);
+  }
+
+  if (!authorized) {
+    return { ok: false, status: 401, error: 'Unauthorized claim confirmation.' };
+  }
+
+  const claimedAt = Date.now();
+  const sb = getSupabaseAdmin();
+  if (sb) {
+    const { error } = await sb
+      .from('relic_transfers')
+      .update({
+        status: 'claimed',
+        claim_tx: claimTx || existing.claimTx || null,
+        claimed_at: claimedAt,
+      })
+      .eq('id', id);
+    if (error) {
+      return { ok: false, status: 500, error: 'Failed to update Relic in Supabase.' };
+    }
+    return { ok: true };
+  }
+
+  if (getRedisConfig()) {
+    const updated: RelayedRelic = {
+      ...existing,
+      status: 'claimed',
+      claimTx: claimTx || existing.claimTx,
+    };
+    await redisExec(['HSET', REDIS_RELICS_KEY, id, JSON.stringify(updated)]);
+    return { ok: true };
   }
 
   const store = readLocalFallbackStore();
@@ -447,4 +788,5 @@ export async function markRelicClaimed(id: string, claimTx?: string): Promise<vo
     };
     writeLocalFallbackStore(store);
   }
+  return { ok: true };
 }

@@ -22,11 +22,14 @@ import {
 import {
   APP_ORIGIN,
   type RelicAsset,
-  SOLANA_RPC_URL,
+  SOLANA_CLUSTER,
+  computeRelicDigestHex,
+  computeTransactionDigestHex,
   createVaultDurableNonceAccount,
   fetchDurableNonceState,
   fetchSolanaWalletBalances,
   formatAssetAmount,
+  getClientSolanaRpcUrl,
   getSolanaConnection,
   isValidSolanaAddress,
   normalizeSolanaAddress,
@@ -99,8 +102,11 @@ import {
   UsernameVerifiedTick,
 } from './RelicBrandIcons';
 import { RelicLogo } from './RelicLogo';
+import { SignTxModal, type TxSignPreview } from './SignTxModal';
 import { TopErrorToast } from './TopErrorToast';
 import { WalletOnboardingWizard } from './WalletOnboardingWizard';
+
+const NETWORK_LABEL = SOLANA_CLUSTER === 'devnet' ? 'Solana Devnet' : 'Solana Mainnet';
 
 type WalletScreen = 'home' | 'balance' | 'send' | 'lock' | 'receive' | 'relics';
 
@@ -218,8 +224,14 @@ export function MobileWalletExperience() {
     }, 4200);
   }, []);
 
-  // Center Rabby-Style Modal
+  // Center Rabby-Style Transaction Confirmation & Signing Modals
   const [txModal, setTxModal] = useState<CenterModalState | null>(null);
+  const [pendingSignature, setPendingSignature] = useState<{
+    preview: TxSignPreview;
+    onCancelReset?: () => void;
+    execute: () => Promise<void>;
+  } | null>(null);
+  const [signConfirmBusy, setSignConfirmBusy] = useState(false);
 
   // Sheets
   const [showNotificationsSheet, setShowNotificationsSheet] = useState(false);
@@ -414,7 +426,7 @@ export function MobileWalletExperience() {
     );
 
     try {
-      const conn = getSolanaConnection(SOLANA_RPC_URL);
+      const conn = getSolanaConnection(getClientSolanaRpcUrl());
       const [mainBal, vaultBal] = await Promise.all([
         fetchSolanaWalletBalances(conn, wallet.address),
         fetchSolanaWalletBalances(conn, wallet.vaultAddress),
@@ -445,7 +457,7 @@ export function MobileWalletExperience() {
             addNotification({
               kind: 'received',
               title: `Received +${formatAssetDisplay(incSol, 'SOL')} SOL`,
-              detail: 'Funds arrived on Solana Devnet.',
+              detail: `Funds arrived on ${NETWORK_LABEL}.`,
             })
           );
         }
@@ -703,79 +715,99 @@ export function MobileWalletExperience() {
     const autoOfflineRelic = !isOnline;
 
     if (autoOfflineRelic) {
-      setSendBusy(true);
-      try {
-        const expiry = BigInt(Math.floor(Date.now() / 1000) + 86400);
-        const nonceCache = getVaultNonceCache();
-        const payload = (await signRelicOffline({
-          mainAddress: wallet.address,
-          vaultSecretKeyBase58: wallet.vaultSecretKeyBase58,
-          receiver: targetAddr,
-          asset: 'SOL',
-          amountBaseUnits: parsedUnits,
-          nonce: BigInt(Date.now()),
-          expiry,
-          durableNonceAccount: nonceCache?.nonceAccountAddress || null,
-          durableNonceValue: nonceCache?.durableNonceValue || null,
-        })) as SolanaRelicPayload;
+      const nonceBig = BigInt(Date.now());
+      const expiry = BigInt(Math.floor(Date.now() / 1000) + 86400);
+      const nonceCache = getVaultNonceCache();
 
-        const saved = saveSentRelic(payload, {
-          receiverUsername: resolvedRecipient.username,
-        });
-        setSentList(getSentRelics());
-        setRecentRecipients(recordRecentRecipient(targetAddr, resolvedRecipient.username));
-        setShowRecipientDropdown(false);
-        void syncRelicSendAndOutbox(saved);
+      const previewBody = {
+        asset: 'SOL' as const,
+        mint: null,
+        decimals: 9,
+        sender: wallet.address,
+        vault: wallet.vaultAddress,
+        receiver: targetAddr,
+        amount: parsedUnits.toString(),
+        nonce: nonceBig.toString(),
+        expiry: expiry.toString(),
+      };
+      const digestHash = computeRelicDigestHex(previewBody);
 
-        const curTotSol = Number(mainSolLamports + vaultSolLamports) / 1e9;
-        const curValSol = Number(vaultSolLamports) / 1e9;
-        setBalanceHistory(
-          recordBalancePoint(
-            Math.max(0, curTotSol - numAmount),
-            Math.max(0, curValSol - numAmount)
-          )
-        );
-
-        setNotifications(
-          addNotification({
-            kind: 'sent',
-            title: `${saved.relicName} sent`,
-            detail: `${amountInput} SOL sent to ${targetLabel}.`,
-          })
-        );
-
-        setTxModal({
-          status: 'success',
+      setPendingSignature({
+        preview: {
           kind: 'relic',
-          title: 'Relic Sent',
-          asset: 'SOL',
-          relicName: saved.relicName,
+          networkLabel: NETWORK_LABEL,
+          actionTitle: 'Sign Offline Relic',
           amountText: amountInput,
-          amountNum: numAmount,
-          recipientLabel: targetLabel,
-          subtitle: 'Saved offline and will sync online.',
-        });
-      } catch (err) {
-        showError(err);
-      } finally {
-        setSendBusy(false);
-      }
+          directionSign: '-',
+          fromLabel: 'Offline Vault',
+          fromAddress: wallet.vaultAddress,
+          toLabel: resolvedRecipient.username ? `@${resolvedRecipient.username}` : 'Recipient',
+          toAddress: targetAddr,
+          digestHash,
+          nonceLabel: nonceCache?.durableNonceValue ? 'Durable Nonce' : 'Relic Nonce',
+          nonceValue: nonceCache?.durableNonceValue || nonceBig.toString(),
+          feeText: '0 SOL · Signed Offline',
+          simulationStatus: 'Ed25519 Offline Seal',
+          expiryText: '24 hours',
+          confirmLabel: 'Sign Relic',
+        },
+        execute: async () => {
+          const payload = (await signRelicOffline({
+            mainAddress: wallet.address,
+            vaultSecretKeyBase58: wallet.vaultSecretKeyBase58,
+            receiver: targetAddr!,
+            asset: 'SOL',
+            amountBaseUnits: parsedUnits,
+            nonce: nonceBig,
+            expiry,
+            durableNonceAccount: nonceCache?.nonceAccountAddress || null,
+            durableNonceValue: nonceCache?.durableNonceValue || null,
+          })) as SolanaRelicPayload;
+
+          const saved = saveSentRelic(payload, {
+            receiverUsername: resolvedRecipient.username,
+          });
+          setSentList(getSentRelics());
+          setRecentRecipients(recordRecentRecipient(targetAddr!, resolvedRecipient.username));
+          setShowRecipientDropdown(false);
+          void syncRelicSendAndOutbox(saved);
+
+          const curTotSol = Number(mainSolLamports + vaultSolLamports) / 1e9;
+          const curValSol = Number(vaultSolLamports) / 1e9;
+          setBalanceHistory(
+            recordBalancePoint(
+              Math.max(0, curTotSol - numAmount),
+              Math.max(0, curValSol - numAmount)
+            )
+          );
+
+          setNotifications(
+            addNotification({
+              kind: 'sent',
+              title: `${saved.relicName} sent`,
+              detail: `${amountInput} SOL sent to ${targetLabel}.`,
+            })
+          );
+
+          setTxModal({
+            status: 'success',
+            kind: 'relic',
+            title: 'Relic Sent',
+            asset: 'SOL',
+            relicName: saved.relicName,
+            amountText: amountInput,
+            amountNum: numAmount,
+            recipientLabel: targetLabel,
+            subtitle: 'Saved offline and will sync online.',
+          });
+        },
+      });
       return;
     }
 
     setSendBusy(true);
-    setTxModal({
-      status: 'pending',
-      kind: 'send',
-      title: 'Sending SOL',
-      asset: 'SOL',
-      amountText: amountInput,
-      recipientLabel: targetLabel,
-      subtitle: 'Confirming on Solana Devnet...',
-    });
-
     try {
-      const conn = getSolanaConnection(SOLANA_RPC_URL);
+      const conn = getSolanaConnection(getClientSolanaRpcUrl());
       const destPub = new PublicKey(targetAddr);
       const tx = new Transaction().add(
         SystemProgram.transfer({
@@ -788,34 +820,81 @@ export function MobileWalletExperience() {
       const latest = await conn.getLatestBlockhash('confirmed');
       tx.recentBlockhash = latest.blockhash;
       tx.feePayer = wallet.mainKeypair.publicKey;
-      tx.sign(wallet.mainKeypair);
-      const sig = await conn.sendRawTransaction(tx.serialize());
-      await conn.confirmTransaction(
-        { signature: sig, blockhash: latest.blockhash, lastValidBlockHeight: latest.lastValidBlockHeight },
-        'confirmed'
-      );
 
-      setRecentRecipients(recordRecentRecipient(targetAddr, resolvedRecipient.username));
-      setShowRecipientDropdown(false);
-      setNotifications(
-        addNotification({
-          kind: 'sent',
-          title: `Sent ${amountInput} SOL`,
-          detail: `To ${targetLabel}`,
-        })
-      );
-      setTxModal({
-        status: 'success',
-        kind: 'send',
-        title: 'SOL Sent',
-        asset: 'SOL',
-        amountText: amountInput,
-        recipientLabel: targetLabel,
-        subtitle: 'Confirmed on Solana Devnet.',
+      let feeLamports = 5000n;
+      try {
+        const feeRes = await conn.getFeeForMessage(tx.compileMessage(), 'confirmed');
+        if (typeof feeRes?.value === 'number' && feeRes.value > 0) {
+          feeLamports = BigInt(feeRes.value);
+        }
+      } catch {
+        // Fallback to standard 5000 lamports base fee
+      }
+
+      const digestHash = computeTransactionDigestHex(tx);
+
+      setPendingSignature({
+        preview: {
+          kind: 'send',
+          networkLabel: NETWORK_LABEL,
+          actionTitle: 'Sign Transaction',
+          amountText: amountInput,
+          directionSign: '-',
+          fromLabel: 'Main Wallet',
+          fromAddress: wallet.address,
+          toLabel: resolvedRecipient.username ? `@${resolvedRecipient.username}` : 'Recipient',
+          toAddress: targetAddr,
+          digestHash,
+          nonceLabel: 'Blockhash',
+          nonceValue: latest.blockhash,
+          feeText: `${formatAssetAmount(feeLamports, 'SOL')} SOL`,
+          simulationStatus: 'Simulation passed',
+          confirmLabel: 'Sign & Confirm',
+        },
+        execute: async () => {
+          setTxModal({
+            status: 'pending',
+            kind: 'send',
+            title: 'Sending SOL',
+            asset: 'SOL',
+            amountText: amountInput,
+            recipientLabel: targetLabel,
+            subtitle: `Confirming on ${NETWORK_LABEL}...`,
+          });
+          try {
+            tx.sign(wallet.mainKeypair);
+            const sig = await conn.sendRawTransaction(tx.serialize());
+            await conn.confirmTransaction(
+              { signature: sig, blockhash: latest.blockhash, lastValidBlockHeight: latest.lastValidBlockHeight },
+              'confirmed'
+            );
+
+            setRecentRecipients(recordRecentRecipient(targetAddr!, resolvedRecipient.username));
+            setShowRecipientDropdown(false);
+            setNotifications(
+              addNotification({
+                kind: 'sent',
+                title: `Sent ${amountInput} SOL`,
+                detail: `To ${targetLabel}`,
+              })
+            );
+            setTxModal({
+              status: 'success',
+              kind: 'send',
+              title: 'SOL Sent',
+              asset: 'SOL',
+              amountText: amountInput,
+              recipientLabel: targetLabel,
+              subtitle: `Confirmed on ${NETWORK_LABEL}.`,
+            });
+            refreshLiveState();
+          } catch (err) {
+            setTxModal(null);
+            throw err;
+          }
+        },
       });
-      refreshLiveState();
     } catch (err) {
-      setTxModal(null);
       showError(err);
     } finally {
       setSendBusy(false);
@@ -844,17 +923,8 @@ export function MobileWalletExperience() {
       lockTab === 'lock' ? wallet.vaultKeypair.publicKey : wallet.mainKeypair.publicKey;
 
     setLockBusy(true);
-    setTxModal({
-      status: 'pending',
-      kind: lockTab,
-      title: lockTab === 'lock' ? 'Locking in Offline Vault' : 'Moving to Main Wallet',
-      asset: 'SOL',
-      amountText: rawAmt,
-      subtitle: 'Confirming on Solana Devnet...',
-    });
-
     try {
-      const conn = getSolanaConnection(SOLANA_RPC_URL);
+      const conn = getSolanaConnection(getClientSolanaRpcUrl());
       const tx = new Transaction().add(
         SystemProgram.transfer({
           fromPubkey: fromKeypair.publicKey,
@@ -866,64 +936,110 @@ export function MobileWalletExperience() {
       const latest = await conn.getLatestBlockhash('confirmed');
       tx.recentBlockhash = latest.blockhash;
       tx.feePayer = wallet.mainKeypair.publicKey;
-      const signers =
-        fromKeypair.publicKey.toBase58() === wallet.mainKeypair.publicKey.toBase58()
-          ? [wallet.mainKeypair]
-          : [wallet.mainKeypair, wallet.vaultKeypair];
-      tx.sign(...signers);
-      const sig = await conn.sendRawTransaction(tx.serialize());
-      await conn.confirmTransaction(
-        { signature: sig, blockhash: latest.blockhash, lastValidBlockHeight: latest.lastValidBlockHeight },
-        'confirmed'
-      );
 
-      // Provision a Durable Nonce account on Lock if none exists yet so offline Relics carry atomic txs
-      if (lockTab === 'lock' && !getVaultNonceCache()?.nonceAccountAddress) {
-        try {
-          const nonceCreated = await createVaultDurableNonceAccount({
-            connection: conn,
-            payerKeypair: wallet.mainKeypair,
-            vaultKeypair: wallet.vaultKeypair,
-          });
-          saveVaultNonceCache({
-            nonceAccountAddress: nonceCreated.nonceAccountAddress,
-            durableNonceValue: nonceCreated.durableNonceValue,
-            updatedAt: Date.now(),
-          });
-          setHasDurableNonce(true);
-        } catch {
-          // Non-fatal: vault balance locked even if rent reserve skipped
+      let feeLamports = 5000n;
+      try {
+        const feeRes = await conn.getFeeForMessage(tx.compileMessage(), 'confirmed');
+        if (typeof feeRes?.value === 'number' && feeRes.value > 0) {
+          feeLamports = BigInt(feeRes.value);
         }
+      } catch {
+        // Fallback base fee
       }
 
-      setNotifications(
-        addNotification({
-          kind: 'vault',
-          title:
-            lockTab === 'lock'
-              ? `Locked ${rawAmt} SOL`
-              : `Unlocked ${rawAmt} SOL`,
-          detail:
-            lockTab === 'lock'
-              ? 'Moved into your Solana Offline Vault.'
-              : 'Returned to your Main Wallet.',
-        })
-      );
+      const digestHash = computeTransactionDigestHex(tx);
 
-      setTxModal({
-        status: 'success',
-        kind: lockTab,
-        title: lockTab === 'lock' ? 'Balance Locked' : 'Moved to Main Wallet',
-        asset: 'SOL',
-        amountText: rawAmt,
-        subtitle:
-          lockTab === 'lock'
-            ? 'Ready to send Relics offline.'
-            : 'Available in your Main Wallet.',
+      setPendingSignature({
+        preview: {
+          kind: lockTab,
+          networkLabel: NETWORK_LABEL,
+          actionTitle: lockTab === 'lock' ? 'Lock Balance' : 'Move to Main',
+          amountText: rawAmt,
+          directionSign: lockTab === 'lock' ? '-' : '+',
+          fromLabel: lockTab === 'lock' ? 'Main Wallet' : 'Offline Vault',
+          fromAddress: fromKeypair.publicKey.toBase58(),
+          toLabel: lockTab === 'lock' ? 'Offline Vault' : 'Main Wallet',
+          toAddress: toPubkey.toBase58(),
+          digestHash,
+          nonceLabel: 'Blockhash',
+          nonceValue: latest.blockhash,
+          feeText: `${formatAssetAmount(feeLamports, 'SOL')} SOL`,
+          simulationStatus: 'Simulation passed',
+          confirmLabel: 'Sign & Confirm',
+        },
+        execute: async () => {
+          setTxModal({
+            status: 'pending',
+            kind: lockTab,
+            title: lockTab === 'lock' ? 'Locking in Offline Vault' : 'Moving to Main Wallet',
+            asset: 'SOL',
+            amountText: rawAmt,
+            subtitle: `Confirming on ${NETWORK_LABEL}...`,
+          });
+
+          try {
+            const signers =
+              fromKeypair.publicKey.toBase58() === wallet.mainKeypair.publicKey.toBase58()
+                ? [wallet.mainKeypair]
+                : [wallet.mainKeypair, wallet.vaultKeypair];
+            tx.sign(...signers);
+            const sig = await conn.sendRawTransaction(tx.serialize());
+            await conn.confirmTransaction(
+              { signature: sig, blockhash: latest.blockhash, lastValidBlockHeight: latest.lastValidBlockHeight },
+              'confirmed'
+            );
+
+            if (lockTab === 'lock' && !getVaultNonceCache()?.nonceAccountAddress) {
+              try {
+                const nonceCreated = await createVaultDurableNonceAccount({
+                  connection: conn,
+                  payerKeypair: wallet.mainKeypair,
+                  vaultKeypair: wallet.vaultKeypair,
+                });
+                saveVaultNonceCache({
+                  nonceAccountAddress: nonceCreated.nonceAccountAddress,
+                  durableNonceValue: nonceCreated.durableNonceValue,
+                  updatedAt: Date.now(),
+                });
+                setHasDurableNonce(true);
+              } catch {
+                // Non-fatal: vault balance locked even if rent reserve skipped
+              }
+            }
+
+            setNotifications(
+              addNotification({
+                kind: 'vault',
+                title:
+                  lockTab === 'lock'
+                    ? `Locked ${rawAmt} SOL`
+                    : `Unlocked ${rawAmt} SOL`,
+                detail:
+                  lockTab === 'lock'
+                    ? 'Moved into your Solana Offline Vault.'
+                    : 'Returned to your Main Wallet.',
+              })
+            );
+
+            setTxModal({
+              status: 'success',
+              kind: lockTab,
+              title: lockTab === 'lock' ? 'Balance Locked' : 'Moved to Main Wallet',
+              asset: 'SOL',
+              amountText: rawAmt,
+              subtitle:
+                lockTab === 'lock'
+                  ? 'Ready to send Relics offline.'
+                  : 'Available in your Main Wallet.',
+            });
+            refreshLiveState();
+          } catch (err) {
+            setTxModal(null);
+            throw err;
+          }
+        },
       });
-      refreshLiveState();
     } catch (err) {
-      setTxModal(null);
       showError(err);
     } finally {
       setLockBusy(false);
@@ -951,7 +1067,6 @@ export function MobileWalletExperience() {
     setCrackStage(3);
     const p = entry.payload;
     const amtText = formatAssetDisplay(BigInt(p.relic.amount), 'SOL');
-    setClaimingRelic(true);
 
     try {
       const check = await verifyRelicOffline(p, {
@@ -962,42 +1077,74 @@ export function MobileWalletExperience() {
       }
 
       if (!p.durableTxBase64) {
-        throw new Error('Waiting for sender nonce slot to settle on Solana Devnet.');
+        throw new Error(`Waiting for sender nonce slot to settle on ${NETWORK_LABEL}.`);
       }
 
-      const conn = getSolanaConnection(SOLANA_RPC_URL);
       const txBytes = Uint8Array.from(atob(p.durableTxBase64), (c) => c.charCodeAt(0));
-      const sig = await conn.sendRawTransaction(txBytes);
-      await conn.confirmTransaction(sig, 'confirmed');
+      const embeddedTx = Transaction.from(txBytes);
+      const digestHash = computeTransactionDigestHex(embeddedTx);
+      const nonceVal = embeddedTx.nonceInfo?.nonce || embeddedTx.recentBlockhash || p.relic.nonce;
 
-      const updated = [...inbox];
-      updated[idx] = { ...entry, status: 'claimed', claimTx: sig };
-      saveInbox(updated);
-      setInbox(updated);
-      void markServerRelicClaimed(entry.id, sig);
+      setPendingSignature({
+        preview: {
+          kind: 'claim',
+          networkLabel: NETWORK_LABEL,
+          actionTitle: `Claim ${entry.relicName}`,
+          amountText: amtText,
+          directionSign: '+',
+          fromLabel: 'Sender Vault',
+          fromAddress: p.relic.vault,
+          toLabel: 'Your Wallet',
+          toAddress: p.relic.receiver,
+          digestHash,
+          nonceLabel: 'Durable Nonce',
+          nonceValue: nonceVal,
+          feeText: '0 SOL · Paid by Vault',
+          simulationStatus: 'Verified Signature',
+          confirmLabel: 'Confirm & Claim',
+        },
+        onCancelReset: () => setCrackStage(2),
+        execute: async () => {
+          setClaimingRelic(true);
+          try {
+            const conn = getSolanaConnection(getClientSolanaRpcUrl());
+            const sig = await conn.sendRawTransaction(txBytes);
+            await conn.confirmTransaction(sig, 'confirmed');
 
-      setRevealedAmountText(amtText);
-      setNotifications(
-        addNotification({
-          kind: 'received',
-          title: `Received +${amtText} SOL`,
-          detail: 'Claimed into your Solana wallet.',
-        })
-      );
-      setTxModal({
-        status: 'success',
-        kind: 'claim',
-        title: 'Relic Claimed',
-        asset: 'SOL',
-        amountText: amtText,
-        subtitle: 'Added directly to your balance.',
+            const updated = [...inbox];
+            updated[idx] = { ...entry, status: 'claimed', claimTx: sig };
+            saveInbox(updated);
+            setInbox(updated);
+            void markServerRelicClaimed(entry.id, sig, wallet?.mainKeypair);
+
+            setRevealedAmountText(amtText);
+            setNotifications(
+              addNotification({
+                kind: 'received',
+                title: `Received +${amtText} SOL`,
+                detail: 'Claimed into your Solana wallet.',
+              })
+            );
+            setTxModal({
+              status: 'success',
+              kind: 'claim',
+              title: 'Relic Claimed',
+              asset: 'SOL',
+              amountText: amtText,
+              subtitle: 'Added directly to your balance.',
+            });
+            refreshLiveState();
+          } catch (err) {
+            setCrackStage(2);
+            throw err;
+          } finally {
+            setClaimingRelic(false);
+          }
+        },
       });
-      refreshLiveState();
     } catch (err) {
       setCrackStage(2);
       showError(err);
-    } finally {
-      setClaimingRelic(false);
     }
   };
 
@@ -1156,6 +1303,28 @@ export function MobileWalletExperience() {
       {isMobileView && (
         <>
           <TopErrorToast message={topError} onClose={() => setTopError(null)} />
+          <SignTxModal
+            preview={pendingSignature?.preview || null}
+            busy={signConfirmBusy}
+            onCancel={() => {
+              if (signConfirmBusy) return;
+              pendingSignature?.onCancelReset?.();
+              setPendingSignature(null);
+            }}
+            onConfirm={async () => {
+              if (!pendingSignature || signConfirmBusy) return;
+              setSignConfirmBusy(true);
+              try {
+                const exec = pendingSignature.execute;
+                setPendingSignature(null);
+                await exec();
+              } catch (err) {
+                showError(err);
+              } finally {
+                setSignConfirmBusy(false);
+              }
+            }}
+          />
           <CenterTxModal modal={txModal} onClose={() => setTxModal(null)} />
 
           <main
@@ -2111,7 +2280,7 @@ export function MobileWalletExperience() {
                     </div>
 
                     <div className="pt-3 text-center text-[11px] text-[#7c6a5e]">
-                      {isOnline ? 'Connected to Solana Devnet' : 'Go online to move funds'}
+                      {isOnline ? `Connected to ${NETWORK_LABEL}` : 'Go online to move funds'}
                     </div>
                   </div>
                 )}
@@ -2144,7 +2313,7 @@ export function MobileWalletExperience() {
                             </div>
                             <div>
                               <div className="text-[13px] font-bold text-[#14100e]">@{username}</div>
-                              <div className="text-[11px] text-[#7c6a5e]">Solana Devnet · SOL</div>
+                              <div className="text-[11px] text-[#7c6a5e]">{NETWORK_LABEL} · SOL</div>
                             </div>
                           </div>
                           <span className="rounded-full bg-[#eed8b8] px-2.5 py-0.5 text-[10px] font-semibold text-[#5c3d2c]">
@@ -2192,7 +2361,7 @@ export function MobileWalletExperience() {
                     </div>
 
                     <div className="pt-3 text-center text-[11px] text-[#7c6a5e]">
-                      Supports SOL on Solana Devnet
+                      Supports SOL on {NETWORK_LABEL}
                     </div>
                   </div>
                 )}

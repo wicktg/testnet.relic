@@ -42,8 +42,16 @@ export async function GET(req: NextRequest) {
 
 export async function POST(req: NextRequest) {
   try {
-    const body = (await req.json()) as { username?: string; address?: string };
-    const res = await upsertDirectoryUser(String(body.username || ''), String(body.address || ''));
+    const body = (await req.json()) as {
+      username?: string;
+      address?: string;
+      authTimestamp?: number;
+      authSignature?: string;
+    };
+    const res = await upsertDirectoryUser(String(body.username || ''), String(body.address || ''), {
+      timestamp: Number(body.authTimestamp || 0),
+      signature: String(body.authSignature || ''),
+    });
     if (!res.ok) {
       return NextResponse.json({ error: res.error }, { status: res.status });
     }

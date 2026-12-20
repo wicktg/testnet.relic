@@ -17,12 +17,12 @@ export function Footer() {
               Offline-first peer-to-peer Solana payments backed by durable nonce vaults.
             </p>
             <a
-              href="https://explorer.solana.com/?cluster=devnet"
+              href="https://explorer.solana.com"
               target="_blank"
               rel="noreferrer"
               className="mt-4 inline-flex items-center gap-1.5 rounded-full border border-[#e6ded4] bg-white px-3 py-1.5 font-mono-code text-[11px] font-medium text-[#7a543e] transition-colors hover:border-[#7a543e]"
             >
-              <span>Solana Devnet Explorer</span>
+              <span>Solana Mainnet Explorer</span>
               <ArrowUpRight className="h-3.5 w-3.5" />
             </a>
           </div>
@@ -70,15 +70,15 @@ export function Footer() {
               Network
             </h3>
             <ul className="mt-4 space-y-2.5 text-[13.5px] text-[#52463e]">
-              <li>Solana Devnet</li>
+              <li>Solana Mainnet</li>
               <li>
                 <a
-                  href="https://faucet.solana.com"
+                  href="https://explorer.solana.com"
                   target="_blank"
                   rel="noreferrer"
                   className="inline-flex items-center gap-1 hover:text-[#7a543e]"
                 >
-                  <span>SOL Faucet</span>
+                  <span>Solana Explorer</span>
                   <ArrowUpRight className="h-3.5 w-3.5" />
                 </a>
               </li>
@@ -88,7 +88,7 @@ export function Footer() {
 
         <div className="mt-12 flex flex-col items-start justify-between gap-3 border-t border-[#e6ded4] pt-6 text-[12px] text-[#8d7d71] sm:flex-row sm:items-center">
           <span>© 2026 Relic · userelic.xyz</span>
-          <span className="font-mono-code text-[#7a543e]">Solana Devnet</span>
+          <span className="font-mono-code text-[#7a543e]">Solana Mainnet</span>
         </div>
       </div>
     </footer>
