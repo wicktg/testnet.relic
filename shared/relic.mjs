@@ -547,11 +547,24 @@ export function getSolanaConnection(rpcUrl = getClientSolanaRpcUrl()) {
 export async function confirmTransactionHttp(
   connection,
   signature,
-  { timeoutMs = 45000, pollIntervalMs = 1100, lastValidBlockHeight = null } = {}
+  {
+    timeoutMs = 55000,
+    pollIntervalMs = 1100,
+    lastValidBlockHeight = null,
+    rawTransaction = null,
+    rebroadcastIntervalMs = 3200,
+  } = {}
 ) {
   const started = Date.now();
+  let lastRebroadcastAt = Date.now();
   while (Date.now() - started < timeoutMs) {
     try {
+      if (rawTransaction && Date.now() - lastRebroadcastAt >= rebroadcastIntervalMs) {
+        lastRebroadcastAt = Date.now();
+        void connection
+          .sendRawTransaction(rawTransaction, { skipPreflight: true, maxRetries: 0 })
+          .catch(() => {});
+      }
       const res = await connection.getSignatureStatuses([signature], {
         searchTransactionHistory: true,
       });
@@ -640,13 +653,15 @@ export async function createVaultDurableNonceAccount({
   tx.recentBlockhash = latest.blockhash;
   tx.feePayer = payerKeypair.publicKey;
   tx.sign(payerKeypair, nonceKeypair);
-  const signature = await connection.sendRawTransaction(tx.serialize(), {
+  const rawTx = tx.serialize();
+  const signature = await connection.sendRawTransaction(rawTx, {
     skipPreflight: false,
     preflightCommitment: 'confirmed',
     maxRetries: 5,
   });
   await confirmTransactionHttp(connection, signature, {
     lastValidBlockHeight: latest.lastValidBlockHeight,
+    rawTransaction: rawTx,
   });
   const state = await fetchDurableNonceState(connection, nonceKeypair.publicKey.toBase58());
   return {

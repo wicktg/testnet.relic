@@ -1004,13 +1004,15 @@ export function MobileWalletExperience() {
           });
           try {
             tx.sign(wallet.mainKeypair);
-            const sig = await conn.sendRawTransaction(tx.serialize(), {
+            const rawTx = tx.serialize();
+            const sig = await conn.sendRawTransaction(rawTx, {
               skipPreflight: false,
               preflightCommitment: 'confirmed',
               maxRetries: 5,
             });
             const conf = await confirmTransactionHttp(conn, sig, {
               lastValidBlockHeight: latest.lastValidBlockHeight,
+              rawTransaction: rawTx,
             });
 
             setRecentRecipients(recordRecentRecipient(targetAddr!, resolvedRecipient.username));
@@ -1164,13 +1166,15 @@ export function MobileWalletExperience() {
                 ? [wallet.mainKeypair]
                 : [wallet.mainKeypair, wallet.vaultKeypair];
             tx.sign(...signers);
-            const sig = await conn.sendRawTransaction(tx.serialize(), {
+            const rawTx = tx.serialize();
+            const sig = await conn.sendRawTransaction(rawTx, {
               skipPreflight: false,
               preflightCommitment: 'confirmed',
               maxRetries: 5,
             });
             const conf = await confirmTransactionHttp(conn, sig, {
               lastValidBlockHeight: latest.lastValidBlockHeight,
+              rawTransaction: rawTx,
             });
 
             if (lockTab === 'lock' && !getVaultNonceCache()?.nonceAccountAddress) {
@@ -1331,7 +1335,9 @@ export function MobileWalletExperience() {
               preflightCommitment: 'confirmed',
               maxRetries: 5,
             });
-            const conf = await confirmTransactionHttp(conn, sig);
+            const conf = await confirmTransactionHttp(conn, sig, {
+              rawTransaction: txBytes,
+            });
 
             const updated = [...inbox];
             updated[idx] = { ...entry, status: 'claimed', claimTx: sig };

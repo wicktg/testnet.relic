@@ -132,6 +132,8 @@ export function confirmTransactionHttp(
     timeoutMs?: number;
     pollIntervalMs?: number;
     lastValidBlockHeight?: number | null;
+    rawTransaction?: Uint8Array | Buffer | null;
+    rebroadcastIntervalMs?: number;
   }
 ): Promise<{
   confirmed: boolean;
