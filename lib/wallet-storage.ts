@@ -95,6 +95,17 @@ export interface VaultNonceCache {
   updatedAt: number;
 }
 
+export interface WalletTxHistoryEntry {
+  id: string;
+  kind: 'send' | 'lock' | 'unlock';
+  title: string;
+  subtitle: string;
+  amount: string;
+  time: number;
+  status: 'done';
+  txSignature?: string;
+}
+
 const KEYS = {
   secretKey: 'relic:sol:secret_key:v2',
   mnemonic: 'relic:sol:mnemonic:v2',
@@ -106,6 +117,7 @@ const KEYS = {
   seenNonces: 'relic:sol:seen_nonces:v2',
   inbox: 'relic:sol:inbox:v2',
   sent: 'relic:sol:sent:v2',
+  txHistory: 'relic:sol:tx_history:v1',
   pwHash: 'relic:sol:pw_hash:v2',
   pwSalt: 'relic:sol:pw_salt:v2',
   bioCred: 'relic:sol:bio_cred:v4',
@@ -138,6 +150,7 @@ function clearPerWalletLocalCache(): void {
   const staleKeys = [
     KEYS.inbox,
     KEYS.sent,
+    KEYS.txHistory,
     KEYS.outbox,
     KEYS.vaultNonce,
     KEYS.cachedBalances,
@@ -1411,6 +1424,26 @@ export function clearNotifications(): WalletNotification[] {
   return [];
 }
 
+export function getTxHistory(): WalletTxHistoryEntry[] {
+  return readJson<WalletTxHistoryEntry[]>(KEYS.txHistory, []);
+}
+
+export function recordTxHistoryEntry(
+  entry: Omit<WalletTxHistoryEntry, 'id' | 'time' | 'status'>
+): WalletTxHistoryEntry[] {
+  const list = getTxHistory();
+  const item: WalletTxHistoryEntry = {
+    ...entry,
+    id: `tx-${Date.now()}-${Math.random().toString(16).slice(2, 7)}`,
+    time: Date.now(),
+    status: 'done',
+  };
+  const next = [item, ...list].slice(0, 40);
+  writeJson(KEYS.txHistory, next);
+  void dbSetKv(KEYS.txHistory, JSON.stringify(next));
+  return next;
+}
+
 export async function hydrateLocalDatabase(): Promise<{
   engine: 'IndexedDB' | 'Local Cache';
   ready: boolean;
@@ -1456,6 +1489,7 @@ export async function hydrateLocalDatabase(): Promise<{
       KEYS.balanceHistory,
       KEYS.vaultNonce,
       KEYS.recentRecipients,
+      KEYS.txHistory,
     ];
     for (const k of mirrorKeys) {
       const val = localStorage.getItem(k);

@@ -28,6 +28,7 @@ import {
   fetchDurableNonceState,
   fetchSolanaWalletBalances,
   formatAssetAmount,
+  getExplorerTxUrl,
   getClientSolanaRpcUrl,
   getSolanaConnection,
   isValidSolanaAddress,
@@ -57,6 +58,8 @@ import {
   getSavedWallet,
   getSentRelics,
   getVaultNonceCache,
+  type WalletTxHistoryEntry,
+  getTxHistory,
   hasBiometricSet,
   hasWalletSetup,
   hydrateLocalDatabase,
@@ -67,6 +70,7 @@ import {
   normalizeUsername,
   recordBalancePoint,
   recordRecentRecipient,
+  recordTxHistoryEntry,
   resetAllWalletData,
   saveAndRegisterUsername,
   saveCachedBalances,
@@ -82,7 +86,6 @@ import { flushActivityQueue, trackActivity } from '@/lib/activity-tracker';
 import { formatShortError } from '@/lib/error-toast';
 import {
   fetchLiveSolPrice,
-  formatSpotUsdPrice,
   formatUsdEstimate,
   getCachedSolPrice,
 } from '@/lib/sol-price';
@@ -344,6 +347,7 @@ export function MobileWalletExperience() {
   // Data & Balances
   const [sentList, setSentList] = useState<SentEntry[]>([]);
   const [inbox, setInbox] = useState<InboxEntry[]>([]);
+  const [txHistory, setTxHistory] = useState<WalletTxHistoryEntry[]>([]);
   const [balanceHistory, setBalanceHistory] = useState<BalanceHistoryPoint[]>([]);
   const [hoveredGraph, setHoveredGraph] = useState<{
     line: 'total' | 'vault';
@@ -405,6 +409,7 @@ export function MobileWalletExperience() {
           setBiometricReady(hasBiometricSet());
           setUsername(getSavedUsername());
           setSentList(getSentRelics());
+          setTxHistory(getTxHistory());
           setRecentRecipients(getRecentRecipients());
           setInbox(getInbox());
           setNotifications(getNotifications());
@@ -633,6 +638,7 @@ export function MobileWalletExperience() {
     setBiometricReady(hasBiometricSet());
     setUsername(getSavedUsername());
     setSentList(getSentRelics());
+    setTxHistory(getTxHistory());
     setRecentRecipients(getRecentRecipients());
     setInbox(getInbox());
     setBalanceHistory(getBalanceHistory());
@@ -732,6 +738,7 @@ export function MobileWalletExperience() {
     setWallet(null);
     setUsername(null);
     setSentList([]);
+    setTxHistory([]);
     setInbox([]);
     setNotifications([]);
     setUnlocked(false);
@@ -1008,6 +1015,15 @@ export function MobileWalletExperience() {
 
             setRecentRecipients(recordRecentRecipient(targetAddr!, resolvedRecipient.username));
             setShowRecipientDropdown(false);
+            setTxHistory(
+              recordTxHistoryEntry({
+                kind: 'send',
+                title: 'Sent SOL',
+                subtitle: `To ${targetLabel}`,
+                amount: formatAssetDisplay(parsedUnits, 'SOL'),
+                txSignature: sig,
+              })
+            );
             setNotifications(
               addNotification({
                 kind: 'sent',
@@ -1174,6 +1190,16 @@ export function MobileWalletExperience() {
                 // Non-fatal: vault balance locked even if rent reserve skipped
               }
             }
+
+            setTxHistory(
+              recordTxHistoryEntry({
+                kind: lockTab,
+                title: lockTab === 'lock' ? 'Locked SOL' : 'Moved to Main',
+                subtitle: lockTab === 'lock' ? 'Offline Vault' : 'Main Wallet',
+                amount: formatAssetDisplay(parsedUnits, 'SOL'),
+                txSignature: sig,
+              })
+            );
 
             setNotifications(
               addNotification({
@@ -1386,7 +1412,6 @@ export function MobileWalletExperience() {
   const lockAmountUsd = formatUsdEstimate(lockTab === 'lock' ? lockAmt : unlockAmt, solUsdPrice, {
     withTilde: true,
   });
-  const spotPriceText = formatSpotUsdPrice(solUsdPrice);
 
   const effectiveSeries =
     balanceHistory.length >= 2
@@ -1442,6 +1467,7 @@ export function MobileWalletExperience() {
         time: entry.acceptedAt,
         status: entry.status,
         relicIdx: idx,
+        txSignature: entry.claimTx,
       };
     }),
     ...sentList.map((entry, idx) => {
@@ -1455,6 +1481,19 @@ export function MobileWalletExperience() {
         amount: formatAssetDisplay(BigInt(entry.payload.relic.amount), 'SOL'),
         time: entry.createdAt,
         status: entry.status || 'pending',
+        txSignature: entry.claimTx,
+      };
+    }),
+    ...txHistory.map((entry) => {
+      return {
+        kind: entry.kind,
+        id: entry.id,
+        title: entry.title,
+        subtitle: entry.subtitle,
+        amount: entry.amount,
+        time: entry.time,
+        status: entry.status,
+        txSignature: entry.txSignature,
       };
     }),
   ].sort((a, b) => b.time - a.time);
@@ -1861,22 +1900,38 @@ export function MobileWalletExperience() {
                         combinedHistory.slice(0, 8).map((item) => (
                           <div
                             key={item.id}
-                            role={item.kind === 'received' && item.status === 'pending' ? 'button' : undefined}
-                            tabIndex={item.kind === 'received' && item.status === 'pending' ? 0 : undefined}
+                            role={
+                              (item.kind === 'received' && 'relicIdx' in item) || item.txSignature
+                                ? 'button'
+                                : undefined
+                            }
+                            tabIndex={
+                              (item.kind === 'received' && 'relicIdx' in item) || item.txSignature
+                                ? 0
+                                : undefined
+                            }
                             onClick={() => {
-                              if (item.kind === 'received' && typeof item.relicIdx === 'number') {
+                              if (item.kind === 'received' && 'relicIdx' in item && typeof item.relicIdx === 'number') {
                                 setActiveRelicIndex(item.relicIdx);
                                 setCrackStage(0);
                                 setRevealedAmountText(null);
                                 setScreen('relics');
+                              } else if (item.txSignature) {
+                                window.open(getExplorerTxUrl(item.txSignature), '_blank', 'noopener,noreferrer');
                               }
                             }}
-                            className="flex cursor-pointer items-center justify-between rounded-[20px] border border-white/85 bg-white/75 px-3.5 py-2.5 backdrop-blur-md"
+                            className={`flex items-center justify-between rounded-[20px] border border-white/85 bg-white/75 px-3.5 py-2.5 backdrop-blur-md ${
+                              (item.kind === 'received' && 'relicIdx' in item) || item.txSignature
+                                ? 'cursor-pointer'
+                                : ''
+                            }`}
                           >
                             <div className="flex min-w-0 items-center gap-3">
                               <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[12px] border border-[#e6ded4] bg-[#f8f5f1]">
                                 {item.kind === 'received' ? (
                                   <ActivityReceivedStoneIcon className="h-5 w-5" />
+                                ) : item.kind === 'lock' || item.kind === 'unlock' ? (
+                                  <ActivityVaultStoneIcon className="h-5 w-5" />
                                 ) : (
                                   <ActivitySentStoneIcon className="h-5 w-5" />
                                 )}
@@ -1893,7 +1948,9 @@ export function MobileWalletExperience() {
 
                             <div className="shrink-0 text-right">
                               <div className="inline-flex items-center gap-1 text-[13px] font-bold tabular-nums text-[#14100e]">
-                                <span>{item.kind === 'received' ? '+' : '-'}</span>
+                                <span>
+                                  {item.kind === 'received' || item.kind === 'unlock' ? '+' : '-'}
+                                </span>
                                 <span>{item.amount}</span>
                                 <SolSymbol className="h-3 w-3 text-[#593a29]" />
                               </div>
@@ -2065,13 +2122,7 @@ export function MobileWalletExperience() {
                           }}
                         >
                           <SolSymbol className="h-2.5 w-2.5" />
-                          <span>
-                            {hoveredPoint.val.toFixed(3)}
-                            {(() => {
-                              const u = formatUsdEstimate(hoveredPoint.val, solUsdPrice, { withTilde: true });
-                              return u ? ` · ${u}` : '';
-                            })()}
-                          </span>
+                          <span>{hoveredPoint.val.toFixed(3)}</span>
                         </span>
                       )}
 
@@ -2627,15 +2678,6 @@ export function MobileWalletExperience() {
                             </div>
                             <div>
                               <div className="text-[13px] font-bold text-[#14100e]">@{username}</div>
-                              <div className="text-[11px] text-[#7c6a5e]">
-                                {NETWORK_LABEL} · SOL
-                                {spotPriceText && (
-                                  <span id="receive-spot-usd" className="font-medium text-[#593a29]">
-                                    {' '}
-                                    · {spotPriceText}
-                                  </span>
-                                )}
-                              </div>
                             </div>
                           </div>
                           <span className="rounded-full bg-[#eed8b8] px-2.5 py-0.5 text-[10px] font-semibold text-[#5c3d2c]">
@@ -2652,19 +2694,8 @@ export function MobileWalletExperience() {
                             id="receive-full-address"
                             className="mt-4 rounded-[18px] border border-[#e6ded4] bg-[#faf8f5] p-3.5 text-left"
                           >
-                            <div className="flex items-center justify-between gap-2">
-                              <span className="text-[10.5px] font-semibold uppercase tracking-wider text-[#8d7d71]">
-                                Solana Wallet Address
-                              </span>
-                              <span
-                                id="receive-balance-usd"
-                                className="inline-flex items-baseline gap-1 text-[11px] font-semibold tabular-nums text-[#593a29]"
-                              >
-                                <span>{mainSolText} SOL</span>
-                                {mainUsdText && (
-                                  <span className="font-medium text-[#7c6a5e]">{mainUsdText}</span>
-                                )}
-                              </span>
+                            <div className="text-[10.5px] font-semibold uppercase tracking-wider text-[#8d7d71]">
+                              Solana Wallet Address
                             </div>
                             <div className="mt-1 break-all font-mono-code text-[12px] leading-relaxed text-[#14100e]">
                               {wallet?.address || ''}
