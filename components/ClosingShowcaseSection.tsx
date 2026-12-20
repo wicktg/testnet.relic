@@ -1,5 +1,5 @@
-import Link from 'next/link';
 import { ArrowRight, Smartphone } from 'lucide-react';
+import { OpenWalletLink } from './OpenWalletAction';
 import { SolSymbol } from './RelicBrandIcons';
 
 export function ClosingShowcaseSection() {
@@ -25,13 +25,12 @@ export function ClosingShowcaseSection() {
           </p>
 
           <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
-            <Link
-              href="/wallet"
+            <OpenWalletLink
               className="inline-flex items-center gap-2 rounded-full border border-[#8a644d]/40 bg-gradient-to-b from-[#6e4b37] via-[#593a29] to-[#472d1f] px-5 py-2.5 text-[13px] font-semibold text-[#faf8f5] shadow-lg transition hover:brightness-105"
             >
               <Smartphone className="h-4 w-4 text-[#e8d5c2]" />
               <span>Open Mobile Wallet</span>
-            </Link>
+            </OpenWalletLink>
             <a
               href="https://explorer.solana.com"
               target="_blank"

@@ -1,6 +1,7 @@
 import Link from 'next/link';
 import { ArrowRight } from 'lucide-react';
 import { RelicLogo } from './RelicLogo';
+import { OpenWalletLink } from './OpenWalletAction';
 
 export function Navbar() {
   return (
@@ -24,15 +25,14 @@ export function Navbar() {
         </nav>
 
         <div className="flex items-center gap-3">
-          <Link
-            href="/wallet"
+          <OpenWalletLink
             className="inline-flex items-center gap-2.5 rounded-full border border-[#8a644d]/40 bg-gradient-to-b from-[#6e4b37] via-[#593a29] to-[#472d1f] py-1.5 pl-4 pr-1.5 text-[13px] font-semibold text-[#faf8f5] transition hover:brightness-105"
           >
             <span>Open Wallet</span>
             <span className="flex h-6 w-6 items-center justify-center rounded-full bg-[#faf8f5] text-[#472d1f]">
               <ArrowRight className="h-3.5 w-3.5" />
             </span>
-          </Link>
+          </OpenWalletLink>
         </div>
       </div>
     </header>

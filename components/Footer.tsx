@@ -1,5 +1,6 @@
 import Link from 'next/link';
 import { ArrowUpRight } from 'lucide-react';
+import { OpenWalletLink } from './OpenWalletAction';
 import { RelicLogo } from './RelicLogo';
 
 export function Footer() {
@@ -49,9 +50,9 @@ export function Footer() {
                 </a>
               </li>
               <li>
-                <Link href="/wallet" className="font-medium text-[#7a543e] hover:underline">
+                <OpenWalletLink className="font-medium text-[#7a543e] hover:underline">
                   Mobile Wallet
-                </Link>
+                </OpenWalletLink>
               </li>
             </ul>
           </div>

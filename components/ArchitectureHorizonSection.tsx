@@ -1,5 +1,5 @@
-import Link from 'next/link';
 import { ArrowRight } from 'lucide-react';
+import { OpenWalletLink } from './OpenWalletAction';
 import {
   ActivityVaultStoneIcon,
   RelicCrystalNavIcon,
@@ -46,15 +46,14 @@ export function ArchitectureHorizonSection() {
               Send native SOL face to face when mobile data drops. Durable nonces keep signed transactions valid until either party reconnects.
             </p>
             <div className="mt-6">
-              <Link
-                href="/wallet"
+              <OpenWalletLink
                 className="inline-flex items-center gap-2.5 rounded-full border border-[#8a644d]/50 bg-gradient-to-b from-[#6e4b37] via-[#593a29] to-[#472d1f] py-2 pl-4 pr-2 text-[13px] font-semibold text-[#faf8f5] transition hover:brightness-105"
               >
                 <span>Open Mobile Wallet</span>
                 <span className="flex h-6 w-6 items-center justify-center rounded-full bg-[#faf8f5] text-[#472d1f]">
                   <ArrowRight className="h-3.5 w-3.5" />
                 </span>
-              </Link>
+              </OpenWalletLink>
             </div>
           </div>
         </div>

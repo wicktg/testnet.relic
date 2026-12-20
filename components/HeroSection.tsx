@@ -1,4 +1,3 @@
-import Link from 'next/link';
 import { ArrowRight } from 'lucide-react';
 import {
   RelicCrystalNavIcon,
@@ -8,6 +7,7 @@ import {
   RelicShieldSolidIcon,
   SolSymbol,
 } from './RelicBrandIcons';
+import { OpenWalletLink } from './OpenWalletAction';
 import { RelicLogo } from './RelicLogo';
 
 const LEFT_NODES = [
@@ -113,15 +113,14 @@ export function HeroSection() {
         </p>
 
         <div className="mt-6">
-          <Link
-            href="/wallet"
+          <OpenWalletLink
             className="inline-flex items-center gap-3 rounded-full border border-[#8a644d]/40 bg-gradient-to-b from-[#6e4b37] via-[#593a29] to-[#472d1f] py-2 pl-5 pr-2 text-[13.5px] font-semibold text-[#faf8f5] shadow-[0_12px_28px_rgba(71,45,31,0.22)] transition hover:scale-[1.01] hover:brightness-105"
           >
             <span>Open Mobile Wallet</span>
             <span className="flex h-6 w-6 items-center justify-center rounded-full bg-[#faf8f5] text-[#472d1f]">
               <ArrowRight className="h-3.5 w-3.5" />
             </span>
-          </Link>
+          </OpenWalletLink>
         </div>
 
         {/* Centered Realistic iPhone Frame */}

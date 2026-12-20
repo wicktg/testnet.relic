@@ -1,6 +1,6 @@
-import Link from 'next/link';
 import { ArrowRight } from 'lucide-react';
 import { ObsidianRelicStone } from './ObsidianRelicStone';
+import { OpenWalletLink } from './OpenWalletAction';
 import {
   RelicCrystalNavIcon,
   RelicLockIcon,
@@ -72,15 +72,14 @@ export function HowItWorksSection() {
               <span className="text-[12px] font-semibold text-[#14100e]">Offline Vault</span>
             </div>
 
-            <Link
-              href="/wallet"
+            <OpenWalletLink
               className="inline-flex items-center gap-2 rounded-full border border-[#8a644d]/40 bg-gradient-to-b from-[#6e4b37] via-[#593a29] to-[#472d1f] py-2 pl-4 pr-2 text-[12.5px] font-semibold text-[#faf8f5] transition hover:brightness-105"
             >
               <span>Open Wallet</span>
               <span className="flex h-5 w-5 items-center justify-center rounded-full bg-[#faf8f5] text-[#472d1f]">
                 <ArrowRight className="h-3 w-3" />
               </span>
-            </Link>
+            </OpenWalletLink>
           </div>
         </article>
 
