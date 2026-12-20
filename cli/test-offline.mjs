@@ -5,8 +5,10 @@ import {
   PROTOCOL_NETWORK,
   SOLANA_CLUSTER,
   buildClaimAuthMessage,
+  buildAttachTxAuthMessage,
   buildRegisterAuthMessage,
   buildSignedDurableRelicTx,
+  RELIC_CLAIM_FEE_LAMPORTS,
   computeRelicDigestHex,
   computeTransactionDigestHex,
   confirmTransactionHttp,
@@ -174,24 +176,61 @@ test('mnemonic generation and Base58 secret key re-import derive identical Solan
   assert.equal(singleImport.address, w1.address);
 });
 
-test('direct durable transaction helper embeds valid feePayer and Vault signature', () => {
+test('direct durable transaction defaults feePayer to receiver and completes full signatures on receiver co-sign', () => {
+  const receiverAddr = BOB_KP.publicKey.toBase58();
   const txB64 = buildSignedDurableRelicTx({
     vaultKeypair: alice.vaultKeypair,
-    receiverAddress: BOB_KP.publicKey.toBase58(),
+    receiverAddress: receiverAddr,
     asset: 'SOL',
     amountBaseUnits: parseAssetAmount('0.05', 'SOL'),
     nonceAccountAddress: NONCE_KP.publicKey.toBase58(),
     durableNonceValue: FAKE_BLOCKHASH,
   });
   const tx = Transaction.from(Buffer.from(txB64, 'base64'));
-  assert.equal(tx.feePayer?.toBase58(), alice.vaultAddress);
+  assert.equal(tx.feePayer?.toBase58(), receiverAddr);
+  // Offline partial signature by Vault passes partial verification
   assert.equal(tx.verifySignatures(false), true);
+  assert.equal(tx.verifySignatures(true), false);
+  // Receiver co-signs on claim and completes full transaction signatures
+  tx.partialSign(BOB_KP);
+  assert.equal(tx.verifySignatures(true), true);
+  assert.equal(RELIC_CLAIM_FEE_LAMPORTS, 10_375n);
   // nonceAdvance MUST be instruction[0], followed by ComputeBudget priority fee instructions + transfer
   assert.equal(tx.instructions.length, 4);
   assert.equal(tx.instructions[0].programId.toBase58(), '11111111111111111111111111111111');
   assert.equal(tx.instructions[1].programId.toBase58(), 'ComputeBudget111111111111111111111111111111');
   assert.equal(tx.instructions[2].programId.toBase58(), 'ComputeBudget111111111111111111111111111111');
   assert.equal(tx.instructions[3].programId.toBase58(), '11111111111111111111111111111111');
+});
+
+test('verifyRelicOffline rejects embedded durable tx missing Vault signature slot', async () => {
+  const now = 1_800_000_000;
+  const payload = await signRelicOffline({
+    mainAddress: alice.address,
+    vaultSecretKeyBase58: alice.vaultSecretKeyBase58,
+    receiver: BOB_KP.publicKey.toBase58(),
+    asset: 'SOL',
+    amountBaseUnits: parseAssetAmount('0.05', 'SOL'),
+    nonce: 77n,
+    expiry: BigInt(now + 600),
+    durableNonceAccount: NONCE_KP.publicKey.toBase58(),
+    durableNonceValue: FAKE_BLOCKHASH,
+  });
+
+  // Replace embedded durableTx with one signed ONLY by receiver (missing Vault sig)
+  const rogueTx = Transaction.from(Buffer.from(payload.durableTxBase64, 'base64'));
+  rogueTx.signatures = rogueTx.signatures.map((s) => ({
+    publicKey: s.publicKey,
+    signature: null,
+  }));
+  rogueTx.partialSign(BOB_KP);
+  payload.durableTxBase64 = Buffer.from(
+    rogueTx.serialize({ requireAllSignatures: false, verifySignatures: false })
+  ).toString('base64');
+
+  const check = await verifyRelicOffline(payload, { nowSeconds: now });
+  assert.equal(check.valid, false);
+  assert.match(check.reason, /Vault signature/i);
 });
 
 test('Mainnet cluster default, Ed25519 API auth verification, and SHA-256 tx/Relic digest helpers', async () => {
@@ -210,6 +249,10 @@ test('Mainnet cluster default, Ed25519 API auth verification, and SHA-256 tx/Rel
   const claimMsg = buildClaimAuthMessage('RLC-TEST-0001', '5fakeTxSig', alice.address, ts);
   const claimSig = signAuthMessage(alice.mainKeypair, claimMsg);
   assert.equal(verifyAuthSignature(alice.address, claimMsg, claimSig), true);
+
+  const attachMsg = buildAttachTxAuthMessage('RLC-TEST-0001', alice.address, ts);
+  const attachSig = signAuthMessage(alice.mainKeypair, attachMsg);
+  assert.equal(verifyAuthSignature(alice.address, attachMsg, attachSig), true);
 
   const txB64 = buildSignedDurableRelicTx({
     vaultKeypair: alice.vaultKeypair,

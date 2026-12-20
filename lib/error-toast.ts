@@ -33,6 +33,8 @@ export function formatShortError(input: unknown): string {
   if (
     lower.includes('sender vault') ||
     lower.includes('sender nonce') ||
+    lower.includes('relic nonce') ||
+    lower.includes('claim fee') ||
     lower.includes('offline vault') ||
     lower.includes('leave 0.0004 sol')
   ) {

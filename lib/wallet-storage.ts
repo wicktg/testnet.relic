@@ -6,6 +6,7 @@ import bs58 from 'bs58';
 import {
   type RelicAsset,
   type SolanaRelicPayload,
+  buildAttachTxAuthMessage,
   buildClaimAuthMessage,
   buildRegisterAuthMessage,
   deriveWalletsFromMnemonic,
@@ -63,6 +64,9 @@ export interface InboxEntry {
   acceptedAt: number;
   status: 'pending' | 'claimed';
   claimTx?: string;
+  syncedFromServer?: boolean;
+  offlineImported?: boolean;
+  nonceSpent?: boolean;
 }
 
 export interface SentEntry {
@@ -75,6 +79,8 @@ export interface SentEntry {
   createdAt: number;
   status?: 'pending' | 'claimed';
   claimTx?: string;
+  syncedToServer?: boolean;
+  durableNonceAccount?: string;
 }
 
 export interface DirectoryEntry {
@@ -93,6 +99,8 @@ export interface VaultNonceCache {
   nonceAccountAddress: string;
   durableNonceValue: string;
   updatedAt: number;
+  reservedByRelicId?: string;
+  usedNonceValue?: string;
 }
 
 export interface WalletTxHistoryEntry {
@@ -128,6 +136,7 @@ const KEYS = {
   cachedBalances: 'relic:sol:cached_balances:v2',
   balanceHistory: 'relic:sol:balance_history:v2',
   vaultNonce: 'relic:sol:vault_nonce:v2',
+  vaultNoncePool: 'relic:sol:vault_nonce_pool:v3',
   recentRecipients: 'relic:sol:recent_recipients:v2',
 };
 
@@ -153,6 +162,7 @@ function clearPerWalletLocalCache(): void {
     KEYS.txHistory,
     KEYS.outbox,
     KEYS.vaultNonce,
+    KEYS.vaultNoncePool,
     KEYS.cachedBalances,
     KEYS.balanceHistory,
     KEYS.recentRecipients,
@@ -533,12 +543,159 @@ export function lockWalletSession(): void {
 }
 
 export function getVaultNonceCache(): VaultNonceCache | null {
-  return readJson<VaultNonceCache | null>(KEYS.vaultNonce, null);
+  const pool = getVaultNoncePool();
+  const available = pool.find((s) => !s.reservedByRelicId && Boolean(s.durableNonceValue));
+  if (available) return available;
+  return pool[0] || readJson<VaultNonceCache | null>(KEYS.vaultNonce, null);
 }
 
 export function saveVaultNonceCache(cache: VaultNonceCache): void {
   writeJson(KEYS.vaultNonce, cache);
   void dbSetKv(KEYS.vaultNonce, JSON.stringify(cache));
+  mergeNewVaultNonces([cache]);
+}
+
+export function getVaultNoncePool(): VaultNonceCache[] {
+  const stored = readJson<VaultNonceCache[]>(KEYS.vaultNoncePool, []);
+  const byAddr = new Map<string, VaultNonceCache>();
+  for (const item of stored) {
+    if (item?.nonceAccountAddress && isValidSolanaAddress(item.nonceAccountAddress)) {
+      byAddr.set(item.nonceAccountAddress, item);
+    }
+  }
+  const legacy = readJson<VaultNonceCache | null>(KEYS.vaultNonce, null);
+  if (
+    legacy?.nonceAccountAddress &&
+    isValidSolanaAddress(legacy.nonceAccountAddress) &&
+    !byAddr.has(legacy.nonceAccountAddress)
+  ) {
+    byAddr.set(legacy.nonceAccountAddress, legacy);
+  }
+  return [...byAddr.values()];
+}
+
+export function saveVaultNoncePool(pool: VaultNonceCache[]): void {
+  const clean = pool.filter(
+    (s) => s?.nonceAccountAddress && isValidSolanaAddress(s.nonceAccountAddress)
+  );
+  writeJson(KEYS.vaultNoncePool, clean);
+  void dbSetKv(KEYS.vaultNoncePool, JSON.stringify(clean));
+  const preferred =
+    clean.find((s) => !s.reservedByRelicId && Boolean(s.durableNonceValue)) || clean[0] || null;
+  if (preferred) {
+    writeJson(KEYS.vaultNonce, preferred);
+    void dbSetKv(KEYS.vaultNonce, JSON.stringify(preferred));
+  } else {
+    localStorage.removeItem(KEYS.vaultNonce);
+    void dbDeleteKv(KEYS.vaultNonce);
+  }
+}
+
+export function getAvailableNonceSlots(pool?: VaultNonceCache[]): VaultNonceCache[] {
+  const list = pool || getVaultNoncePool();
+  return list.filter((s) => !s.reservedByRelicId && Boolean(s.durableNonceValue));
+}
+
+export function claimAvailableNonceSlot(): VaultNonceCache | null {
+  return getAvailableNonceSlots()[0] || null;
+}
+
+export function markNonceSlotReserved(
+  nonceAccountAddress: string,
+  relicId: string,
+  usedNonceValue: string
+): VaultNonceCache[] {
+  const pool = getVaultNoncePool();
+  const next = pool.map((slot) =>
+    slot.nonceAccountAddress === nonceAccountAddress
+      ? {
+          ...slot,
+          reservedByRelicId: relicId,
+          usedNonceValue,
+          updatedAt: Date.now(),
+        }
+      : slot
+  );
+  saveVaultNoncePool(next);
+  return next;
+}
+
+export function mergeNewVaultNonces(
+  entries: Array<{
+    nonceAccountAddress: string;
+    durableNonceValue: string;
+    reservedByRelicId?: string;
+    usedNonceValue?: string;
+  }>
+): VaultNonceCache[] {
+  const pool = getVaultNoncePool();
+  const byAddr = new Map(pool.map((s) => [s.nonceAccountAddress, s]));
+  const now = Date.now();
+  for (const e of entries) {
+    if (!e?.nonceAccountAddress || !isValidSolanaAddress(e.nonceAccountAddress)) continue;
+    const prev = byAddr.get(e.nonceAccountAddress);
+    if (prev && prev.reservedByRelicId && prev.usedNonceValue === e.durableNonceValue) {
+      continue;
+    }
+    byAddr.set(e.nonceAccountAddress, {
+      nonceAccountAddress: e.nonceAccountAddress,
+      durableNonceValue: e.durableNonceValue,
+      updatedAt: now,
+      reservedByRelicId: e.reservedByRelicId ?? (prev?.usedNonceValue === e.durableNonceValue ? prev?.reservedByRelicId : undefined),
+      usedNonceValue: e.usedNonceValue ?? (prev?.usedNonceValue === e.durableNonceValue ? prev?.usedNonceValue : undefined),
+    });
+  }
+  const next = [...byAddr.values()];
+  saveVaultNoncePool(next);
+  return next;
+}
+
+export function reconcileVaultNoncePoolWithChain(
+  chainStates: Map<string, { nonce: string; authority: string; lamports?: bigint } | null>,
+  expectedVaultAuthority: string
+): VaultNonceCache[] {
+  const pool = getVaultNoncePool();
+  const sentById = new Map(getSentRelics().map((s) => [s.id, s]));
+  const now = Date.now();
+  const next: VaultNonceCache[] = [];
+
+  for (const slot of pool) {
+    const chain = chainStates.get(slot.nonceAccountAddress);
+    if (chain === undefined) {
+      next.push(slot);
+      continue;
+    }
+    if (!chain || chain.authority !== expectedVaultAuthority) {
+      continue;
+    }
+    if (slot.reservedByRelicId) {
+      const linkedSent = sentById.get(slot.reservedByRelicId);
+      const advanced = Boolean(slot.usedNonceValue && chain.nonce !== slot.usedNonceValue);
+      const alreadyClaimed = linkedSent?.status === 'claimed';
+      if (advanced || alreadyClaimed) {
+        next.push({
+          nonceAccountAddress: slot.nonceAccountAddress,
+          durableNonceValue: chain.nonce,
+          updatedAt: now,
+        });
+      } else {
+        next.push({
+          ...slot,
+          durableNonceValue: chain.nonce,
+          updatedAt: now,
+        });
+      }
+      continue;
+    }
+    next.push({
+      nonceAccountAddress: slot.nonceAccountAddress,
+      durableNonceValue: chain.nonce,
+      updatedAt: now,
+    });
+  }
+
+  saveVaultNoncePool(next);
+  return next;
 }
 
 export function getSeenNoncesSet(): Set<string> {
@@ -825,6 +982,7 @@ export async function flushRelicOutbox(): Promise<void> {
   if (queue.length === 0) return;
 
   const remaining: SentEntry[] = [];
+  const syncedIds = new Set<string>();
   for (const item of queue) {
     try {
       const res = await fetch('/api/network', {
@@ -846,9 +1004,27 @@ export async function flushRelicOutbox(): Promise<void> {
           createdAt: item.createdAt,
         }),
       });
-      if (!res.ok) remaining.push(item);
+      if (!res.ok) {
+        remaining.push(item);
+      } else {
+        syncedIds.add(item.id);
+      }
     } catch {
       remaining.push(item);
+    }
+  }
+  if (syncedIds.size > 0) {
+    const sentList = getSentRelics();
+    let changed = false;
+    const nextSent = sentList.map((s) => {
+      if (syncedIds.has(s.id) && !s.syncedToServer) {
+        changed = true;
+        return { ...s, syncedToServer: true };
+      }
+      return s;
+    });
+    if (changed) {
+      saveSentRelics(nextSent);
     }
   }
   writeJson(KEYS.outbox, remaining);
@@ -856,6 +1032,44 @@ export async function flushRelicOutbox(): Promise<void> {
     'outbox',
     remaining.map((item) => ({ ...item })) as unknown as Record<string, unknown>[]
   );
+}
+
+export async function attachDurableTxToSentRelic(
+  relicId: string,
+  payload: SolanaRelicPayload,
+  signerKeypair?: Keypair
+): Promise<boolean> {
+  const kp = signerKeypair || getSavedWallet()?.mainKeypair;
+  if (!kp) return false;
+  const authTimestamp = Date.now();
+  const signer = kp.publicKey.toBase58();
+  const authSignature = signAuthMessage(
+    kp,
+    buildAttachTxAuthMessage(relicId, signer, authTimestamp)
+  );
+  try {
+    const res = await fetch('/api/network', {
+      method: 'PATCH',
+      cache: 'no-store',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        action: 'attach-tx',
+        id: relicId,
+        payload,
+        signer,
+        authTimestamp,
+        authSignature,
+      }),
+    });
+    if (!res.ok) return false;
+    const nextSent = getSentRelics().map((s) =>
+      s.id === relicId ? { ...s, payload, syncedToServer: true } : s
+    );
+    saveSentRelics(nextSent);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 export async function syncIncomingRelicsFromServer(
@@ -898,6 +1112,7 @@ export async function syncIncomingRelicsFromServer(
         status: 'pending' | 'claimed';
         claimTx?: string;
         createdAt: number;
+        nonceSpent?: boolean;
       }>;
       outgoingIds?: string[];
       outgoing?: Array<{
@@ -910,6 +1125,7 @@ export async function syncIncomingRelicsFromServer(
         status: 'pending' | 'claimed';
         claimTx?: string;
         createdAt: number;
+        nonceSpent?: boolean;
       }>;
       lastRelicNumber?: number;
       storageMode?: 'redis' | 'local-file' | 'ephemeral';
@@ -936,38 +1152,63 @@ export async function syncIncomingRelicsFromServer(
       const fp = s.payload?.fingerprint || '';
       const remoteMatch = remoteOutgoingMap.get(id) || (fp ? remoteOutgoingMap.get(fp) : undefined);
 
-      if (remoteMatch && remoteMatch.status === 'claimed' && s.status !== 'claimed') {
-        const claimedEntry: SentEntry = {
-          ...s,
-          status: 'claimed',
-          claimTx: remoteMatch.claimTx || s.claimTx,
-        };
-        updatedSentMap.set(id, claimedEntry);
-        newlyClaimedSent.push(claimedEntry);
-        sentChanged = true;
+      if (remoteMatch) {
+        const nextClaimed = remoteMatch.status === 'claimed' && s.status !== 'claimed';
+        const nextPayload =
+          !s.payload?.durableTxBase64 && remoteMatch.payload?.durableTxBase64
+            ? remoteMatch.payload
+            : s.payload;
+        const needsSyncFlag = !s.syncedToServer;
+        if (nextClaimed || nextPayload !== s.payload || needsSyncFlag) {
+          const updatedEntry: SentEntry = {
+            ...s,
+            payload: nextPayload,
+            status: remoteMatch.status === 'claimed' ? 'claimed' : s.status || 'pending',
+            claimTx: remoteMatch.claimTx || s.claimTx,
+            syncedToServer: true,
+          };
+          updatedSentMap.set(id, updatedEntry);
+          if (nextClaimed) newlyClaimedSent.push(updatedEntry);
+          sentChanged = true;
+        } else {
+          updatedSentMap.set(id, s);
+        }
       } else {
-        updatedSentMap.set(id, s);
         const exp = Number(s.payload.relic.expiry || '0');
-        if (s.status !== 'claimed' && exp > nowSec && !remoteOutgoingSet.has(id) && !remoteMatch) {
-          void fetch('/api/network', {
-            method: 'POST',
-            cache: 'no-store',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              action: 'send-relic',
-              id,
-              relicName: s.relicName,
-              relicNumber: s.relicNumber,
-              asset: s.asset,
-              sender: s.payload.relic.sender,
-              receiver: s.payload.relic.receiver,
-              receiverUsername: s.receiverUsername,
-              amountBaseUnits: s.payload.relic.amount,
-              payload: s.payload,
-              status: 'pending',
-              createdAt: s.createdAt,
-            }),
-          }).catch(() => {});
+        const onServerList = remoteOutgoingSet.has(id);
+        if (onServerList && !s.syncedToServer) {
+          updatedSentMap.set(id, { ...s, syncedToServer: true });
+          sentChanged = true;
+        } else if (
+          data.storageMode !== 'ephemeral' &&
+          s.syncedToServer &&
+          s.status !== 'claimed'
+        ) {
+          // Server entry was explicitly cleared/deleted; prune locally rather than re-uploading
+          sentChanged = true;
+        } else {
+          updatedSentMap.set(id, s);
+          if (s.status !== 'claimed' && exp > nowSec && !onServerList && !s.syncedToServer) {
+            void fetch('/api/network', {
+              method: 'POST',
+              cache: 'no-store',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                action: 'send-relic',
+                id,
+                relicName: s.relicName,
+                relicNumber: s.relicNumber,
+                asset: s.asset,
+                sender: s.payload.relic.sender,
+                receiver: s.payload.relic.receiver,
+                receiverUsername: s.receiverUsername,
+                amountBaseUnits: s.payload.relic.amount,
+                payload: s.payload,
+                status: 'pending',
+                createdAt: s.createdAt,
+              }),
+            }).catch(() => {});
+          }
         }
       }
     }
@@ -994,6 +1235,7 @@ export async function syncIncomingRelicsFromServer(
           createdAt: ro.createdAt || Date.now(),
           status: ro.status || 'pending',
           claimTx: ro.claimTx,
+          syncedToServer: true,
         });
         sentChanged = true;
       }
@@ -1013,9 +1255,25 @@ export async function syncIncomingRelicsFromServer(
     }
 
     const remote = data.incoming || [];
+    const remoteById = new Map(remote.map((r) => [r.id, r]));
+    const remoteByFp = new Map(
+      remote.filter((r) => r.payload?.fingerprint).map((r) => [r.payload.fingerprint, r])
+    );
+    const authoritative = data.storageMode !== 'ephemeral';
     const byId = new Map<string, InboxEntry>();
+
     for (const item of local) {
       const key = item.id || item.payload.fingerprint;
+      const onRemote =
+        remoteById.has(item.id) || (item.payload?.fingerprint && remoteByFp.has(item.payload.fingerprint));
+      if (
+        authoritative &&
+        item.status !== 'claimed' &&
+        !onRemote &&
+        !item.offlineImported
+      ) {
+        continue;
+      }
       byId.set(key, item);
     }
 
@@ -1033,15 +1291,31 @@ export async function syncIncomingRelicsFromServer(
           acceptedAt: r.createdAt || Date.now(),
           status: r.status || 'pending',
           claimTx: r.claimTx,
+          syncedFromServer: true,
+          nonceSpent: Boolean(r.nonceSpent),
         };
         byId.set(r.id, created);
         newlyArrived.push(created);
-      } else if (r.status === 'claimed' && existing.status !== 'claimed') {
-        byId.set(existing.id || r.id, {
-          ...existing,
-          status: 'claimed',
-          claimTx: r.claimTx || existing.claimTx,
-        });
+      } else {
+        const updatedPayload =
+          !existing.payload?.durableTxBase64 && r.payload?.durableTxBase64
+            ? r.payload
+            : existing.payload;
+        if (
+          (r.status === 'claimed' && existing.status !== 'claimed') ||
+          updatedPayload !== existing.payload ||
+          !existing.syncedFromServer ||
+          Boolean(r.nonceSpent) !== Boolean(existing.nonceSpent)
+        ) {
+          byId.set(existing.id || r.id, {
+            ...existing,
+            payload: updatedPayload,
+            status: r.status === 'claimed' ? 'claimed' : existing.status,
+            claimTx: r.claimTx || existing.claimTx,
+            syncedFromServer: true,
+            nonceSpent: Boolean(r.nonceSpent),
+          });
+        }
       }
     }
 
@@ -1488,6 +1762,7 @@ export async function hydrateLocalDatabase(): Promise<{
       KEYS.cachedBalances,
       KEYS.balanceHistory,
       KEYS.vaultNonce,
+      KEYS.vaultNoncePool,
       KEYS.recentRecipients,
       KEYS.txHistory,
     ];

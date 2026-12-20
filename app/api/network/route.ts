@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { PROTOCOL_NETWORK, SOLANA_CLUSTER, isValidSolanaAddress } from '@shared/relic.mjs';
 import {
+  attachRelicDurableTx,
   cleanUsername,
   getDirectoryByAddress,
   getDirectoryUser,
@@ -140,14 +141,27 @@ export async function POST(req: NextRequest) {
 export async function PATCH(req: NextRequest) {
   try {
     const body = (await req.json()) as {
+      action?: string;
       id?: string;
       claimTx?: string;
+      payload?: Record<string, unknown>;
       signer?: string;
       authTimestamp?: number;
       authSignature?: string;
     };
     if (!body.id) {
       return NextResponse.json({ error: 'Missing Relic id.' }, { status: 400 });
+    }
+    if (body.action === 'attach-tx') {
+      const res = await attachRelicDurableTx(body.id, body.payload || {}, {
+        signer: body.signer,
+        timestamp: body.authTimestamp,
+        signature: body.authSignature,
+      });
+      if (!res.ok) {
+        return NextResponse.json({ error: res.error }, { status: res.status });
+      }
+      return NextResponse.json({ ok: true });
     }
     const res = await markRelicClaimed(body.id, body.claimTx, {
       signer: body.signer,

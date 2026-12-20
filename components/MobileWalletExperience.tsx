@@ -20,6 +20,8 @@ import {
 import bs58 from 'bs58';
 import {
   APP_ORIGIN,
+  NONCE_ACCOUNT_LENGTH,
+  RELIC_CLAIM_FEE_LAMPORTS,
   RELIC_COMPUTE_UNIT_LIMIT,
   RELIC_OFFLINE_TX_FEE_LAMPORTS,
   type RelicAsset,
@@ -29,9 +31,11 @@ import {
   computeTransactionDigestHex,
   confirmTransactionHttp,
   createVaultDurableNonceAccount,
+  createVaultDurableNonceBatch,
   estimatePriorityMicroLamports,
   fetchDurableNonceState,
   fetchSolanaWalletBalances,
+  fetchVaultNoncePoolStates,
   formatAssetAmount,
   getDeterministicTxFeeLamports,
   getExplorerTxUrl,
@@ -52,9 +56,12 @@ import {
   type WalletNotification,
   type WalletRecord,
   addNotification,
+  attachDurableTxToSentRelic,
+  claimAvailableNonceSlot,
   clearNotifications,
   enrollWalletBiometric,
   flushRelicOutbox,
+  getAvailableNonceSlots,
   getBalanceHistory,
   getCachedBalances,
   getInbox,
@@ -64,6 +71,7 @@ import {
   getSavedWallet,
   getSentRelics,
   getVaultNonceCache,
+  getVaultNoncePool,
   type WalletTxHistoryEntry,
   getTxHistory,
   hasBiometricSet,
@@ -72,8 +80,11 @@ import {
   lockWalletSession,
   lookupRecipientUsername,
   markAllNotificationsRead,
+  markNonceSlotReserved,
   markServerRelicClaimed,
+  mergeNewVaultNonces,
   normalizeUsername,
+  reconcileVaultNoncePoolWithChain,
   recordBalancePoint,
   recordRecentRecipient,
   recordTxHistoryEntry,
@@ -392,7 +403,19 @@ export function MobileWalletExperience() {
   const [vaultSolLamports, setVaultSolLamports] = useState<bigint>(0n);
   const [hasLoadedBalances, setHasLoadedBalances] = useState(false);
   const [hasDurableNonce, setHasDurableNonce] = useState(false);
+  const [noncePoolStats, setNoncePoolStats] = useState<{ ready: number; total: number }>({
+    ready: 0,
+    total: 0,
+  });
+  const [slotBatchBusy, setSlotBatchBusy] = useState(false);
   const [solUsdPrice, setSolUsdPrice] = useState<number | null>(null);
+
+  const syncNoncePoolUIState = useCallback(() => {
+    const pool = getVaultNoncePool();
+    const ready = getAvailableNonceSlots(pool).length;
+    setNoncePoolStats({ ready, total: pool.length });
+    setHasDurableNonce(ready > 0);
+  }, []);
 
   const refreshSolPrice = useCallback(async () => {
     const snap = await fetchLiveSolPrice();
@@ -448,7 +471,7 @@ export function MobileWalletExperience() {
           setInbox(getInbox());
           setNotifications(getNotifications());
           setBalanceHistory(getBalanceHistory());
-          setHasDurableNonce(Boolean(getVaultNonceCache()?.durableNonceValue));
+          syncNoncePoolUIState();
           const cachedBal = getCachedBalances();
           if (cachedBal) {
             setMainSolLamports(cachedBal.mainSolLamports);
@@ -543,16 +566,52 @@ export function MobileWalletExperience() {
         fetchSolanaWalletBalances(conn, wallet.vaultAddress),
       ]);
 
-      const nonceCache = getVaultNonceCache();
-      if (nonceCache?.nonceAccountAddress) {
-        const latestNonce = await fetchDurableNonceState(conn, nonceCache.nonceAccountAddress);
-        if (latestNonce?.nonce) {
-          saveVaultNonceCache({
-            nonceAccountAddress: nonceCache.nonceAccountAddress,
-            durableNonceValue: latestNonce.nonce,
-            updatedAt: Date.now(),
-          });
-          setHasDurableNonce(true);
+      const pool = getVaultNoncePool();
+      if (pool.length > 0) {
+        const chainStates = await fetchVaultNoncePoolStates(
+          conn,
+          pool.map((s) => s.nonceAccountAddress)
+        );
+        reconcileVaultNoncePoolWithChain(chainStates, wallet.vaultAddress);
+        syncNoncePoolUIState();
+
+        // Auto-attach durable nonce transactions to any overflow Relics queued offline without a free slot
+        const unhydrated = getSentRelics().filter(
+          (s) => s.status !== 'claimed' && !s.payload?.durableTxBase64
+        );
+        if (unhydrated.length > 0) {
+          let hydratedAny = false;
+          for (const queued of unhydrated) {
+            const freeSlot = claimAvailableNonceSlot();
+            if (!freeSlot) break;
+            try {
+              const updatedPayload = (await signRelicOffline({
+                mainAddress: wallet.address,
+                vaultSecretKeyBase58: wallet.vaultSecretKeyBase58,
+                receiver: queued.payload.relic.receiver,
+                feePayerAddress: queued.payload.relic.receiver,
+                asset: 'SOL',
+                amountBaseUnits: queued.payload.relic.amount,
+                nonce: queued.payload.relic.nonce,
+                expiry: queued.payload.relic.expiry,
+                durableNonceAccount: freeSlot.nonceAccountAddress,
+                durableNonceValue: freeSlot.durableNonceValue,
+              })) as SolanaRelicPayload;
+              markNonceSlotReserved(
+                freeSlot.nonceAccountAddress,
+                queued.id,
+                freeSlot.durableNonceValue
+              );
+              await attachDurableTxToSentRelic(queued.id, updatedPayload, wallet.mainKeypair);
+              hydratedAny = true;
+            } catch {
+              // Skip this queued Relic until next sync
+            }
+          }
+          if (hydratedAny) {
+            setSentList(getSentRelics());
+            syncNoncePoolUIState();
+          }
         }
       }
 
@@ -676,7 +735,7 @@ export function MobileWalletExperience() {
     setRecentRecipients(getRecentRecipients());
     setInbox(getInbox());
     setBalanceHistory(getBalanceHistory());
-    setHasDurableNonce(Boolean(getVaultNonceCache()?.durableNonceValue));
+    syncNoncePoolUIState();
 
     trackActivity({
       eventType: `wallet_${mode}`,
@@ -812,8 +871,9 @@ export function MobileWalletExperience() {
 
   const handleMaxPress = () => {
     setAmountPristine(false);
+    // Offline Relics use receiver as feePayer so Vault sends 100% with 0 fee deduction
     const feeReserve = !isOnline
-      ? RELIC_OFFLINE_TX_FEE_LAMPORTS
+      ? 0n
       : getDeterministicTxFeeLamports(RELIC_COMPUTE_UNIT_LIMIT);
     const srcUnits = !isOnline ? availableOfflineVaultLamports : mainSolLamports;
     if (srcUnits > feeReserve) {
@@ -872,12 +932,11 @@ export function MobileWalletExperience() {
     const autoOfflineRelic = !isOnline;
 
     if (autoOfflineRelic) {
-      if (parsedUnits + RELIC_OFFLINE_TX_FEE_LAMPORTS > availableOfflineVaultLamports) {
+      if (parsedUnits > availableOfflineVaultLamports) {
         showError('Not enough SOL in Offline Vault.');
         return;
       }
-      const vaultRemainder =
-        availableOfflineVaultLamports - parsedUnits - RELIC_OFFLINE_TX_FEE_LAMPORTS;
+      const vaultRemainder = availableOfflineVaultLamports - parsedUnits;
       if (vaultRemainder > 0n && vaultRemainder < DEFAULT_SOLANA_RENT_EXEMPT_LAMPORTS) {
         showError('Leave 0.0004 SOL rent or tap Max.');
         return;
@@ -885,7 +944,7 @@ export function MobileWalletExperience() {
 
       const nonceBig = BigInt(Date.now());
       const expiry = BigInt(Math.floor(Date.now() / 1000) + 86400);
-      const nonceCache = getVaultNonceCache();
+      const nonceSlot = claimAvailableNonceSlot();
 
       const previewBody = {
         asset: 'SOL' as const,
@@ -912,10 +971,10 @@ export function MobileWalletExperience() {
           toLabel: resolvedRecipient.username ? `@${resolvedRecipient.username}` : 'Recipient',
           toAddress: targetAddr,
           digestHash,
-          nonceLabel: nonceCache?.durableNonceValue ? 'Durable Nonce' : 'Relic Nonce',
-          nonceValue: nonceCache?.durableNonceValue || nonceBig.toString(),
+          nonceLabel: nonceSlot?.durableNonceValue ? 'Durable Slot' : 'Relic Nonce',
+          nonceValue: nonceSlot?.durableNonceValue || nonceBig.toString(),
           feeText: '0 SOL',
-          simulationStatus: 'Ed25519 Offline Seal',
+          simulationStatus: nonceSlot ? 'Ed25519 Offline Seal' : 'Ed25519 Offline Queue',
           expiryText: '24 hours',
           confirmLabel: 'Sign Relic',
         },
@@ -924,17 +983,26 @@ export function MobileWalletExperience() {
             mainAddress: wallet.address,
             vaultSecretKeyBase58: wallet.vaultSecretKeyBase58,
             receiver: targetAddr!,
+            feePayerAddress: targetAddr!,
             asset: 'SOL',
             amountBaseUnits: parsedUnits,
             nonce: nonceBig,
             expiry,
-            durableNonceAccount: nonceCache?.nonceAccountAddress || null,
-            durableNonceValue: nonceCache?.durableNonceValue || null,
+            durableNonceAccount: nonceSlot?.nonceAccountAddress || null,
+            durableNonceValue: nonceSlot?.durableNonceValue || null,
           })) as SolanaRelicPayload;
 
           const saved = saveSentRelic(payload, {
             receiverUsername: resolvedRecipient.username,
           });
+          if (nonceSlot) {
+            markNonceSlotReserved(
+              nonceSlot.nonceAccountAddress,
+              saved.id,
+              nonceSlot.durableNonceValue
+            );
+            syncNoncePoolUIState();
+          }
           setSentList(getSentRelics());
           setRecentRecipients(recordRecentRecipient(targetAddr!, resolvedRecipient.username));
           setShowRecipientDropdown(false);
@@ -1289,7 +1357,7 @@ export function MobileWalletExperience() {
               rawTransaction: rawTx,
             });
 
-            if (lockTab === 'lock' && !getVaultNonceCache()?.nonceAccountAddress) {
+            if (lockTab === 'lock' && getVaultNoncePool().length === 0) {
               try {
                 const nonceCreated = await createVaultDurableNonceAccount({
                   connection: conn,
@@ -1301,7 +1369,7 @@ export function MobileWalletExperience() {
                   durableNonceValue: nonceCreated.durableNonceValue,
                   updatedAt: Date.now(),
                 });
-                setHasDurableNonce(true);
+                syncNoncePoolUIState();
               } catch {
                 // Non-fatal: vault balance locked even if rent reserve skipped
               }
@@ -1371,6 +1439,90 @@ export function MobileWalletExperience() {
     }
   };
 
+  const handleCreateNonceSlots = async (count: number) => {
+    if (!wallet || slotBatchBusy || !isOnline) return;
+    setSlotBatchBusy(true);
+    try {
+      const conn = getSolanaConnection(getClientSolanaRpcUrl());
+      const [mainBalNum, slotRentNum, latest] = await Promise.all([
+        conn.getBalance(wallet.mainKeypair.publicKey, 'confirmed'),
+        conn
+          .getMinimumBalanceForRentExemption(NONCE_ACCOUNT_LENGTH)
+          .catch(() => Number(DEFAULT_NONCE_RENT_EXEMPT_LAMPORTS)),
+        conn.getLatestBlockhash('confirmed'),
+      ]);
+      const slotRent = BigInt(slotRentNum || DEFAULT_NONCE_RENT_EXEMPT_LAMPORTS);
+      const txChunks = BigInt(Math.ceil(count / 6));
+      const estFeePerTx = 25_000n;
+      const totalRent = slotRent * BigInt(count);
+      const estTotalCost = totalRent + txChunks * estFeePerTx;
+      const mainBal = BigInt(mainBalNum);
+
+      if (mainBal < estTotalCost + DEFAULT_SOLANA_RENT_EXEMPT_LAMPORTS) {
+        throw new Error(`Not enough SOL balance.`);
+      }
+
+      const costText = formatAssetDisplay(totalRent, 'SOL');
+      setPendingSignature({
+        preview: {
+          kind: 'lock',
+          networkLabel: NETWORK_LABEL,
+          actionTitle: `Add ${count} Offline Slots`,
+          amountText: costText,
+          directionSign: '-',
+          fromLabel: 'Main Wallet',
+          fromAddress: wallet.address,
+          toLabel: 'Offline Slot Pool',
+          toAddress: wallet.vaultAddress,
+          digestHash: `SOLANA-SLOT-POOL-X${count}`,
+          nonceLabel: 'Blockhash',
+          nonceValue: latest.blockhash,
+          feeText: `${formatAssetAmount(txChunks * estFeePerTx, 'SOL')} SOL`,
+          simulationStatus: 'Simulation passed',
+          confirmLabel: 'Sign & Confirm',
+        },
+        execute: async () => {
+          setTxModal({
+            status: 'pending',
+            kind: 'lock',
+            title: `Adding ${count} Offline Slots`,
+            asset: 'SOL',
+            amountText: costText,
+            subtitle: `Confirming on ${NETWORK_LABEL}...`,
+          });
+          try {
+            const batchRes = await createVaultDurableNonceBatch({
+              connection: conn,
+              payerKeypair: wallet.mainKeypair,
+              vaultKeypair: wallet.vaultKeypair,
+              count,
+            });
+            mergeNewVaultNonces(batchRes.slots);
+            syncNoncePoolUIState();
+            setTxModal({
+              status: 'success',
+              kind: 'lock',
+              title: `${batchRes.slots.length} Slots Ready`,
+              asset: 'SOL',
+              amountText: costText,
+              txSignature: batchRes.signatures[0],
+              statusText: 'Confirmed',
+              subtitle: 'Ready for back-to-back offline Relics.',
+            });
+            refreshLiveState();
+          } catch (err) {
+            setTxModal(null);
+            throw err;
+          }
+        },
+      });
+    } catch (err) {
+      showError(err);
+    } finally {
+      setSlotBatchBusy(false);
+    }
+  };
+
   const handleTapPendingRelic = async (idx: number) => {
     const entry = inbox[idx];
     if (!entry || claimingRelic) return;
@@ -1411,6 +1563,16 @@ export function MobileWalletExperience() {
       const embeddedTx = Transaction.from(txBytes);
       const digestHash = computeTransactionDigestHex(embeddedTx);
       const nonceVal = embeddedTx.nonceInfo?.nonce || embeddedTx.recentBlockhash || p.relic.nonce;
+      const vaultPub = new PublicKey(p.relic.vault);
+      const feePayerPub = embeddedTx.feePayer || vaultPub;
+      const receiverKeypair =
+        wallet && embeddedTx.feePayer?.equals(wallet.mainKeypair.publicKey)
+          ? wallet.mainKeypair
+          : wallet && embeddedTx.feePayer?.equals(wallet.vaultKeypair.publicKey)
+            ? wallet.vaultKeypair
+            : null;
+      const receiverPaysFee = Boolean(receiverKeypair && !feePayerPub.equals(vaultPub));
+      let claimFee = receiverPaysFee ? RELIC_CLAIM_FEE_LAMPORTS : RELIC_OFFLINE_TX_FEE_LAMPORTS;
 
       if (isOnline) {
         const conn = getSolanaConnection(getClientSolanaRpcUrl());
@@ -1449,35 +1611,64 @@ export function MobileWalletExperience() {
           }
         }
 
-        // Preflight check sender's Vault + Durable Nonce BEFORE prompting fingerprint
+        // Preflight check Vault, Durable Nonce, and receiver fee balance BEFORE prompting fingerprint
         const nonceAccPub = embeddedTx.instructions?.[0]?.keys?.[0]?.pubkey?.toBase58();
-        const feePayerPub = embeddedTx.feePayer || new PublicKey(p.relic.vault);
         const relicLamports = BigInt(p.relic.amount);
-        const [vaultBalNum, feeRes, rentMinNum, nonceState] = await Promise.all([
-          conn.getBalance(feePayerPub, 'confirmed'),
-          conn.getFeeForMessage(embeddedTx.compileMessage(), 'confirmed').catch(() => null),
-          conn
-            .getMinimumBalanceForRentExemption(0)
-            .catch(() => Number(DEFAULT_SOLANA_RENT_EXEMPT_LAMPORTS)),
-          nonceAccPub ? fetchDurableNonceState(conn, nonceAccPub).catch(() => null) : Promise.resolve(null),
-        ]);
+        const destPub = new PublicKey(p.relic.receiver);
+        const [vaultBalNum, feePayerBalNum, destBalNum, feeRes, rentMinNum, nonceState] =
+          await Promise.all([
+            conn.getBalance(vaultPub, 'confirmed'),
+            receiverPaysFee ? conn.getBalance(feePayerPub, 'confirmed') : Promise.resolve(0),
+            !receiverPaysFee || !destPub.equals(feePayerPub)
+              ? conn.getBalance(destPub, 'confirmed')
+              : Promise.resolve(0),
+            conn.getFeeForMessage(embeddedTx.compileMessage(), 'confirmed').catch(() => null),
+            conn
+              .getMinimumBalanceForRentExemption(0)
+              .catch(() => Number(DEFAULT_SOLANA_RENT_EXEMPT_LAMPORTS)),
+            nonceAccPub
+              ? fetchDurableNonceState(conn, nonceAccPub).catch(() => null)
+              : Promise.resolve(null),
+          ]);
 
         if (nonceState && nonceState.nonce !== nonceVal) {
-          throw new Error('Sender nonce spent by earlier Relic.');
+          throw new Error('Relic nonce already spent.');
         }
 
-        const claimFee = BigInt(
-          typeof feeRes?.value === 'number' && feeRes.value > 0 ? feeRes.value : 5000
-        );
+        if (typeof feeRes?.value === 'number' && feeRes.value > 0) {
+          claimFee = BigInt(feeRes.value);
+        }
+
         const senderVaultBal = BigInt(vaultBalNum);
         const rentMin = BigInt(rentMinNum || DEFAULT_SOLANA_RENT_EXEMPT_LAMPORTS);
 
-        if (senderVaultBal < relicLamports + claimFee) {
-          throw new Error('Sender vault lacks SOL for this Relic.');
-        }
-        const vaultLeftover = senderVaultBal - relicLamports - claimFee;
-        if (vaultLeftover > 0n && vaultLeftover < rentMin) {
-          throw new Error('Sender vault below Solana rent limit.');
+        if (receiverPaysFee) {
+          const receiverFeeBal = BigInt(feePayerBalNum);
+          if (senderVaultBal < relicLamports) {
+            throw new Error('Sender vault lacks SOL for this Relic.');
+          }
+          const vaultLeftover = senderVaultBal - relicLamports;
+          if (vaultLeftover > 0n && vaultLeftover < rentMin) {
+            throw new Error('Sender vault below Solana rent limit.');
+          }
+          if (receiverFeeBal < claimFee) {
+            throw new Error('Need 0.000011 SOL in wallet for claim fee.');
+          }
+          const destAfter =
+            destPub.equals(feePayerPub)
+              ? receiverFeeBal - claimFee + relicLamports
+              : BigInt(destBalNum) + relicLamports;
+          if (destAfter < rentMin) {
+            throw new Error('Leave 0.0004 SOL rent for claim.');
+          }
+        } else {
+          if (senderVaultBal < relicLamports + claimFee) {
+            throw new Error('Sender vault lacks SOL for this Relic.');
+          }
+          const vaultLeftover = senderVaultBal - relicLamports - claimFee;
+          if (vaultLeftover > 0n && vaultLeftover < rentMin) {
+            throw new Error('Sender vault below Solana rent limit.');
+          }
         }
       }
 
@@ -1495,7 +1686,7 @@ export function MobileWalletExperience() {
           digestHash,
           nonceLabel: 'Durable Nonce',
           nonceValue: nonceVal,
-          feeText: '0 SOL',
+          feeText: receiverPaysFee ? `${formatAssetAmount(claimFee, 'SOL')} SOL` : '0 SOL',
           simulationStatus: 'Verified Signature',
           confirmLabel: 'Confirm & Claim',
         },
@@ -1512,19 +1703,22 @@ export function MobileWalletExperience() {
           });
           try {
             const conn = getSolanaConnection(getClientSolanaRpcUrl());
+            if (receiverPaysFee && receiverKeypair) {
+              embeddedTx.partialSign(receiverKeypair);
+            }
+            const rawToSend = receiverPaysFee ? embeddedTx.serialize() : txBytes;
             let sig: string;
             let conf: { confirmed: boolean; confirmationStatus: string; slot: number | null };
             try {
-              sig = await conn.sendRawTransaction(txBytes, {
+              sig = await conn.sendRawTransaction(rawToSend, {
                 skipPreflight: false,
                 preflightCommitment: 'confirmed',
                 maxRetries: 5,
               });
               conf = await confirmTransactionHttp(conn, sig, {
-                rawTransaction: txBytes,
+                rawTransaction: rawToSend,
               });
             } catch (sendErr) {
-              // If RPC simulation says nonce/fee already settled by another tab/retry, recover tx status directly
               const embeddedSigBytes = embeddedTx.signatures?.[0]?.signature;
               if (embeddedSigBytes) {
                 const candidateSig = bs58.encode(embeddedSigBytes);
@@ -1612,7 +1806,7 @@ export function MobileWalletExperience() {
   const pendingSentCommittedUnits = sentList.reduce((acc, s) => {
     if (s.status === 'claimed') return acc;
     try {
-      return acc + BigInt(s.payload.relic.amount || '0') + 8_000n;
+      return acc + BigInt(s.payload.relic.amount || '0');
     } catch {
       return acc;
     }
@@ -2822,10 +3016,37 @@ export function MobileWalletExperience() {
                             <p className="mt-2.5 text-[11.5px] text-[#7c6a5e]">
                               {vaultSolLamports === 0n
                                 ? 'First lock requires at least 0.0004 SOL for Solana account rent.'
-                                : hasDurableNonce
-                                  ? 'Vault durable nonce active for offline SOL Relics.'
-                                  : 'Auto-provisions a Solana durable nonce account on first lock.'}
+                                : noncePoolStats.total > 0
+                                  ? `Offline Slots: ${noncePoolStats.ready} / ${noncePoolStats.total} ready for back-to-back Relics.`
+                                  : 'Auto-provisions a Solana durable slot on first lock.'}
                             </p>
+                            {isOnline && (
+                              <div className="mt-2.5 flex items-center justify-between gap-2 border-t border-[#efe7dd] pt-2.5">
+                                <span className="text-[11px] font-medium text-[#6b5e54]">
+                                  Offline Slots: {noncePoolStats.ready} ready
+                                </span>
+                                <div className="flex items-center gap-1.5">
+                                  <button
+                                    id="btn-add-slots-5"
+                                    type="button"
+                                    disabled={slotBatchBusy}
+                                    onClick={() => handleCreateNonceSlots(5)}
+                                    className="rounded-lg bg-[#f3ede6] px-2.5 py-1 text-[11px] font-semibold text-[#593a29] disabled:opacity-45"
+                                  >
+                                    +5 Slots
+                                  </button>
+                                  <button
+                                    id="btn-add-slots-20"
+                                    type="button"
+                                    disabled={slotBatchBusy}
+                                    onClick={() => handleCreateNonceSlots(20)}
+                                    className="rounded-lg bg-[#f3ede6] px-2.5 py-1 text-[11px] font-semibold text-[#593a29] disabled:opacity-45"
+                                  >
+                                    +20 Slots
+                                  </button>
+                                </div>
+                              </div>
+                            )}
                           </div>
 
                           <button
@@ -3111,12 +3332,18 @@ export function MobileWalletExperience() {
                                       {entry.relicName}
                                     </div>
                                     <div className="text-[11px] text-[#7c6a5e]">
-                                      Tap to crack &amp; reveal
+                                      {entry.nonceSpent ? 'Nonce spent · Unavailable' : 'Tap to crack & reveal'}
                                     </div>
                                   </div>
                                 </div>
-                                <span className="rounded-full bg-[#eed8b8] px-3 py-1 text-[11px] font-semibold text-[#5c3d2c]">
-                                  Open
+                                <span
+                                  className={`rounded-full px-3 py-1 text-[11px] font-semibold ${
+                                    entry.nonceSpent
+                                      ? 'bg-[#f4e8e6] text-[#9b3d2e]'
+                                      : 'bg-[#eed8b8] text-[#5c3d2c]'
+                                  }`}
+                                >
+                                  {entry.nonceSpent ? 'Unavailable' : 'Open'}
                                 </span>
                               </button>
                             );

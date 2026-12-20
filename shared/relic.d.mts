@@ -9,6 +9,7 @@ export const RELIC_COMPUTE_UNIT_LIMIT: number;
 export const DEFAULT_PRIORITY_MICRO_LAMPORTS: number;
 export const SOLANA_BASE_SIGNATURE_FEE_LAMPORTS: bigint;
 export const RELIC_OFFLINE_TX_FEE_LAMPORTS: bigint;
+export const RELIC_CLAIM_FEE_LAMPORTS: bigint;
 
 export function getDeterministicTxFeeLamports(
   units?: number,
@@ -19,6 +20,7 @@ export function getDeterministicTxFeeLamports(
 export const SOLANA_CLUSTER: SolanaCluster;
 export const SOLANA_RPC_URL: string;
 export const SOLANA_EXPLORER_URL: string;
+export const NONCE_ACCOUNT_LENGTH: number;
 export const PROTOCOL_NAME: string;
 export const PROTOCOL_VERSION: string;
 export const PROTOCOL_NETWORK: string;
@@ -95,6 +97,11 @@ export function buildClaimAuthMessage(
   address: string,
   timestamp: number
 ): string;
+export function buildAttachTxAuthMessage(
+  relicId: string,
+  address: string,
+  timestamp: number
+): string;
 export function signAuthMessage(keypair: Keypair, message: string): string;
 export function verifyAuthSignature(address: string, message: string, signatureBase58: string): boolean;
 
@@ -114,6 +121,7 @@ export function estimatePriorityMicroLamports(
 export function buildSignedDurableRelicTx(args: {
   vaultKeypair: Keypair;
   receiverAddress: string;
+  feePayerAddress?: string | null;
   asset?: RelicAsset;
   amountBaseUnits: bigint | string;
   nonceAccountAddress: string;
@@ -126,6 +134,7 @@ export function signRelicOffline(args: {
   mainAddress?: string;
   vaultSecretKeyBase58: string;
   receiver: string;
+  feePayerAddress?: string | null;
   asset?: RelicAsset;
   amountBaseUnits: bigint | string;
   nonce: bigint | string;
@@ -183,6 +192,11 @@ export function fetchDurableNonceState(
   nonceAccountAddress: string
 ): Promise<{ nonce: string; authority: string; lamports: bigint } | null>;
 
+export function fetchVaultNoncePoolStates(
+  connection: Connection,
+  nonceAccountAddresses: string[]
+): Promise<Map<string, { nonce: string; authority: string; lamports: bigint } | null>>;
+
 export function createVaultDurableNonceAccount(args: {
   connection: Connection;
   payerKeypair: Keypair;
@@ -191,4 +205,15 @@ export function createVaultDurableNonceAccount(args: {
   nonceAccountAddress: string;
   durableNonceValue: string;
   signature: string;
+}>;
+
+export function createVaultDurableNonceBatch(args: {
+  connection: Connection;
+  payerKeypair: Keypair;
+  vaultKeypair: Keypair;
+  count?: number;
+  onBatchComplete?: ((completed: number, total: number) => void) | null;
+}): Promise<{
+  slots: { nonceAccountAddress: string; durableNonceValue: string }[];
+  signatures: string[];
 }>;

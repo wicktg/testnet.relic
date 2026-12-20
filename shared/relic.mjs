@@ -20,6 +20,9 @@ export const SOLANA_BASE_SIGNATURE_FEE_LAMPORTS = 5_000n;
 export const RELIC_OFFLINE_TX_FEE_LAMPORTS =
   SOLANA_BASE_SIGNATURE_FEE_LAMPORTS +
   BigInt(Math.ceil((RELIC_COMPUTE_UNIT_LIMIT * DEFAULT_PRIORITY_MICRO_LAMPORTS) / 1_000_000));
+export const RELIC_CLAIM_FEE_LAMPORTS =
+  2n * SOLANA_BASE_SIGNATURE_FEE_LAMPORTS +
+  BigInt(Math.ceil((RELIC_COMPUTE_UNIT_LIMIT * DEFAULT_PRIORITY_MICRO_LAMPORTS) / 1_000_000));
 
 export function getDeterministicTxFeeLamports(
   units = RELIC_COMPUTE_UNIT_LIMIT,
@@ -312,6 +315,10 @@ export function buildClaimAuthMessage(relicId, claimTx, address, timestamp) {
   return `relic:auth:claim:${String(relicId)}:${String(claimTx || '')}:${String(address)}:${Number(timestamp)}`;
 }
 
+export function buildAttachTxAuthMessage(relicId, address, timestamp) {
+  return `relic:auth:attach:${String(relicId)}:${String(address)}:${Number(timestamp)}`;
+}
+
 export function signAuthMessage(keypair, message) {
   const bytes = new TextEncoder().encode(String(message));
   const sig = nacl.sign.detached(bytes, keypair.secretKey);
@@ -372,12 +379,13 @@ export function nonceKey(vaultAddress, nonce) {
 
 /**
  * Builds an offline-signed Solana Durable Nonce transaction (Vault -> Receiver) for SOL.
- * Because feePayer = Vault and nonceAuthority = Vault, the receiver can broadcast it directly to RPC
- * without needing the sender online and without paying SOL gas themselves.
+ * By default feePayer = receiver so the receiver pays the tiny claim fee on settlement
+ * and 100% of the Relic SOL can be swept from the Vault with 0 fee deducted from Vault.
  */
 export function buildSignedDurableRelicTx({
   vaultKeypair,
   receiverAddress,
+  feePayerAddress = null,
   asset = 'SOL',
   amountBaseUnits,
   nonceAccountAddress,
@@ -390,11 +398,12 @@ export function buildSignedDurableRelicTx({
   }
   const vaultPubkey = vaultKeypair.publicKey;
   const receiverPubkey = new PublicKey(receiverAddress);
+  const feePayerPubkey = feePayerAddress ? new PublicKey(feePayerAddress) : receiverPubkey;
   const noncePubkey = new PublicKey(nonceAccountAddress);
   const amountBig = BigInt(amountBaseUnits);
 
   const tx = new Transaction({
-    feePayer: vaultPubkey,
+    feePayer: feePayerPubkey,
     nonceInfo: {
       nonce: durableNonceValue,
       nonceInstruction: SystemProgram.nonceAdvance({
@@ -417,8 +426,15 @@ export function buildSignedDurableRelicTx({
     })
   );
 
-  tx.sign(vaultKeypair);
-  return Buffer.from(tx.serialize()).toString('base64');
+  if (feePayerPubkey.equals(vaultPubkey)) {
+    tx.sign(vaultKeypair);
+    return Buffer.from(tx.serialize()).toString('base64');
+  }
+
+  tx.partialSign(vaultKeypair);
+  return Buffer.from(
+    tx.serialize({ requireAllSignatures: false, verifySignatures: false })
+  ).toString('base64');
 }
 
 /**
@@ -428,6 +444,7 @@ export async function signRelicOffline({
   mainAddress,
   vaultSecretKeyBase58,
   receiver,
+  feePayerAddress = null,
   asset = 'SOL',
   amountBaseUnits,
   nonce,
@@ -469,6 +486,7 @@ export async function signRelicOffline({
     durableTxBase64 = buildSignedDurableRelicTx({
       vaultKeypair,
       receiverAddress: normalizedReceiver,
+      feePayerAddress: feePayerAddress || normalizedReceiver,
       asset,
       amountBaseUnits: amountBig,
       nonceAccountAddress: durableNonceAccount,
@@ -572,8 +590,15 @@ export async function verifyRelicOffline(
     if (validSig && payload.durableTxBase64) {
       const txBytes = Buffer.from(payload.durableTxBase64, 'base64');
       const tx = Transaction.from(txBytes);
-      if (!tx.verifySignatures(false)) {
-        return { valid: false, reason: 'Embedded Solana Durable Nonce transaction has invalid signature' };
+      const vaultNorm = normalizeSolanaAddress(r.vault);
+      const vaultSigEntry = tx.signatures.find(
+        (s) => s.publicKey.toBase58() === vaultNorm
+      );
+      if (!vaultSigEntry?.signature || !tx.verifySignatures(false)) {
+        return {
+          valid: false,
+          reason: 'Embedded Solana Durable Nonce transaction has invalid or missing Vault signature',
+        };
       }
     }
   } catch {
@@ -721,44 +746,127 @@ export async function fetchDurableNonceState(connection, nonceAccountAddress) {
   };
 }
 
+export async function fetchVaultNoncePoolStates(connection, nonceAccountAddresses = []) {
+  const clean = Array.from(
+    new Set(
+      (nonceAccountAddresses || [])
+        .map((a) => String(a || '').trim())
+        .filter((a) => isValidSolanaAddress(a))
+    )
+  );
+  const out = new Map();
+  if (clean.length === 0) return out;
+
+  for (let i = 0; i < clean.length; i += 100) {
+    const chunk = clean.slice(i, i + 100);
+    const infos = await connection.getMultipleAccountsInfo(chunk.map((a) => new PublicKey(a)));
+    for (let j = 0; j < chunk.length; j += 1) {
+      const info = infos[j];
+      if (!info || !info.data) {
+        out.set(chunk[j], null);
+        continue;
+      }
+      try {
+        const nonceAcct = NonceAccount.fromAccountData(info.data);
+        out.set(chunk[j], {
+          nonce: nonceAcct.nonce,
+          authority: nonceAcct.authorizedPubkey.toBase58(),
+          lamports: BigInt(info.lamports),
+        });
+      } catch {
+        out.set(chunk[j], null);
+      }
+    }
+  }
+  return out;
+}
+
 export async function createVaultDurableNonceAccount({
   connection,
   payerKeypair,
   vaultKeypair,
 }) {
-  const nonceKeypair = Keypair.generate();
+  const batch = await createVaultDurableNonceBatch({
+    connection,
+    payerKeypair,
+    vaultKeypair,
+    count: 1,
+  });
+  return {
+    nonceAccountAddress: batch.slots[0].nonceAccountAddress,
+    durableNonceValue: batch.slots[0].durableNonceValue,
+    signature: batch.signatures[0],
+  };
+}
+
+export async function createVaultDurableNonceBatch({
+  connection,
+  payerKeypair,
+  vaultKeypair,
+  count = 1,
+  onBatchComplete = null,
+}) {
+  const targetCount = Math.max(1, Math.min(150, Math.floor(Number(count) || 1)));
   const [rentLamports, priorityMicro] = await Promise.all([
     connection.getMinimumBalanceForRentExemption(NONCE_ACCOUNT_LENGTH),
     estimatePriorityMicroLamports(connection, [payerKeypair.publicKey.toBase58()]),
   ]);
-  const tx = new Transaction().add(
-    ...buildPriorityFeeInstructions({ units: 2500, microLamports: priorityMicro }),
-    SystemProgram.createNonceAccount({
-      fromPubkey: payerKeypair.publicKey,
-      noncePubkey: nonceKeypair.publicKey,
-      authorizedPubkey: vaultKeypair.publicKey,
-      lamports: rentLamports,
-    })
-  );
-  const latest = await connection.getLatestBlockhash('confirmed');
-  tx.recentBlockhash = latest.blockhash;
-  tx.feePayer = payerKeypair.publicKey;
-  tx.sign(payerKeypair, nonceKeypair);
-  const rawTx = tx.serialize();
-  const signature = await connection.sendRawTransaction(rawTx, {
-    skipPreflight: false,
-    preflightCommitment: 'confirmed',
-    maxRetries: 5,
-  });
-  await confirmTransactionHttp(connection, signature, {
-    lastValidBlockHeight: latest.lastValidBlockHeight,
-    rawTransaction: rawTx,
-  });
-  const state = await fetchDurableNonceState(connection, nonceKeypair.publicKey.toBase58());
+
+  const createdAddresses = [];
+  const signatures = [];
+  const CHUNK_SIZE = 6; // Fits safely inside Solana legacy 1232-byte packet limit
+
+  for (let offset = 0; offset < targetCount; offset += CHUNK_SIZE) {
+    const batchLen = Math.min(CHUNK_SIZE, targetCount - offset);
+    const nonceKeypairs = Array.from({ length: batchLen }, () => Keypair.generate());
+    const tx = new Transaction().add(
+      ...buildPriorityFeeInstructions({
+        units: 1500 + 2500 * batchLen,
+        microLamports: priorityMicro,
+      })
+    );
+    for (const nk of nonceKeypairs) {
+      tx.add(
+        SystemProgram.createNonceAccount({
+          fromPubkey: payerKeypair.publicKey,
+          noncePubkey: nk.publicKey,
+          authorizedPubkey: vaultKeypair.publicKey,
+          lamports: rentLamports,
+        })
+      );
+    }
+    const latest = await connection.getLatestBlockhash('confirmed');
+    tx.recentBlockhash = latest.blockhash;
+    tx.feePayer = payerKeypair.publicKey;
+    tx.sign(payerKeypair, ...nonceKeypairs);
+    const rawTx = tx.serialize();
+    const signature = await connection.sendRawTransaction(rawTx, {
+      skipPreflight: false,
+      preflightCommitment: 'confirmed',
+      maxRetries: 5,
+    });
+    await confirmTransactionHttp(connection, signature, {
+      lastValidBlockHeight: latest.lastValidBlockHeight,
+      rawTransaction: rawTx,
+    });
+    signatures.push(signature);
+    for (const nk of nonceKeypairs) {
+      createdAddresses.push(nk.publicKey.toBase58());
+    }
+    if (typeof onBatchComplete === 'function') {
+      onBatchComplete(createdAddresses.length, targetCount);
+    }
+  }
+
+  const states = await fetchVaultNoncePoolStates(connection, createdAddresses);
+  const slots = createdAddresses.map((addr) => ({
+    nonceAccountAddress: addr,
+    durableNonceValue: states.get(addr)?.nonce || '',
+  }));
+
   return {
-    nonceAccountAddress: nonceKeypair.publicKey.toBase58(),
-    durableNonceValue: state?.nonce || '',
-    signature,
+    slots,
+    signatures,
   };
 }
 

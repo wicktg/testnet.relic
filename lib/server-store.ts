@@ -8,8 +8,10 @@ import {
   PROTOCOL_NETWORK,
   type RelicAsset,
   type SolanaRelicPayload,
+  buildAttachTxAuthMessage,
   buildClaimAuthMessage,
   buildRegisterAuthMessage,
+  fetchVaultNoncePoolStates,
   getServerSolanaRpcUrl,
   getSolanaConnection,
   isValidSolanaAddress,
@@ -38,6 +40,7 @@ export interface RelayedRelic {
   status: 'pending' | 'claimed';
   claimTx?: string;
   createdAt: number;
+  nonceSpent?: boolean;
 }
 
 export type ActivityCategory =
@@ -841,6 +844,96 @@ export async function markRelicClaimed(
   return { ok: true };
 }
 
+export async function attachRelicDurableTx(
+  id: string,
+  nextPayload: Record<string, unknown>,
+  auth?: { signer?: string; timestamp?: number; signature?: string }
+): Promise<{ ok: true } | { ok: false; status: number; error: string }> {
+  if (!id || !nextPayload || typeof nextPayload !== 'object') {
+    return { ok: false, status: 400, error: 'Missing Relic payload.' };
+  }
+
+  const existing = await getStoredRelicById(id);
+  if (!existing) {
+    return { ok: false, status: 404, error: 'Relic not found.' };
+  }
+  if (existing.status === 'claimed') {
+    return { ok: true };
+  }
+
+  const oldPayload = existing.payload as unknown as SolanaRelicPayload;
+  const parsed = nextPayload as unknown as SolanaRelicPayload;
+  if (!parsed?.durableTxBase64) {
+    return { ok: false, status: 400, error: 'Missing signed durable transaction.' };
+  }
+
+  const vaultAddr = oldPayload?.relic?.vault;
+  const allowedSigners = [existing.sender, vaultAddr].filter(Boolean) as string[];
+  const ts = Number(auth?.timestamp || 0);
+  const sig = String(auth?.signature || '').trim();
+  const signer =
+    auth?.signer && isValidSolanaAddress(auth.signer) ? normalizeSolanaAddress(auth.signer) : '';
+
+  if (
+    !signer ||
+    !allowedSigners.includes(signer) ||
+    !ts ||
+    Math.abs(Date.now() - ts) > AUTH_MAX_SKEW_MS ||
+    !verifyAuthSignature(signer, buildAttachTxAuthMessage(id, signer, ts), sig)
+  ) {
+    return { ok: false, status: 401, error: 'Unauthorized payload update.' };
+  }
+
+  if (
+    normalizeSolanaAddress(parsed?.relic?.vault || '') !== normalizeSolanaAddress(vaultAddr || '') ||
+    normalizeSolanaAddress(parsed?.relic?.receiver || '') !== normalizeSolanaAddress(existing.receiver) ||
+    String(parsed?.relic?.amount || '') !== String(existing.amountBaseUnits) ||
+    String(parsed?.relic?.nonce || '') !== String(oldPayload?.relic?.nonce || '')
+  ) {
+    return { ok: false, status: 400, error: 'Updated payload does not match original Relic terms.' };
+  }
+
+  const verification = await verifyRelicOffline(parsed, {
+    minTtlSeconds: 0,
+    ignoreExpiry: true,
+  });
+  if (!verification.valid) {
+    return { ok: false, status: 400, error: verification.reason || 'Invalid Relic signature.' };
+  }
+
+  const sb = getSupabaseAdmin();
+  if (sb) {
+    const { error } = await sb
+      .from('relic_transfers')
+      .update({ payload: parsed })
+      .eq('id', id);
+    if (error) {
+      return { ok: false, status: 500, error: 'Failed to update Relic in Supabase.' };
+    }
+    return { ok: true };
+  }
+
+  if (getRedisConfig()) {
+    const updated: RelayedRelic = {
+      ...existing,
+      payload: parsed as unknown as Record<string, unknown>,
+    };
+    await redisExec(['HSET', REDIS_RELICS_KEY, id, JSON.stringify(updated)]);
+    return { ok: true };
+  }
+
+  const store = readLocalFallbackStore();
+  const idx = store.relics.findIndex((r) => r.id === id);
+  if (idx !== -1) {
+    store.relics[idx] = {
+      ...store.relics[idx],
+      payload: parsed as unknown as Record<string, unknown>,
+    };
+    writeLocalFallbackStore(store);
+  }
+  return { ok: true };
+}
+
 async function persistConfirmedRelicSettlement(id: string, claimTx: string): Promise<void> {
   const claimedAt = Date.now();
   const sb = getSupabaseAdmin();
@@ -881,8 +974,10 @@ async function persistConfirmedRelicSettlement(id: string, claimTx: string): Pro
  * Never auto-removes Relics whose own transaction has not settled on-chain.
  */
 export async function reconcilePendingRelicsOnChain(relics: RelayedRelic[]): Promise<RelayedRelic[]> {
-  const candidates: Array<{ idx: number; relic: RelayedRelic; sig: string }> = [];
-  for (let i = 0; i < relics.length && candidates.length < 20; i++) {
+  const sigCandidates: Array<{ idx: number; relic: RelayedRelic; sig: string }> = [];
+  const nonceCandidates: Array<{ idx: number; nonceAccount: string; expectedNonce: string }> = [];
+
+  for (let i = 0; i < relics.length && sigCandidates.length < 20; i++) {
     const r = relics[i];
     if (r.status !== 'pending') continue;
     const b64 = (r.payload as unknown as SolanaRelicPayload)?.durableTxBase64;
@@ -891,35 +986,62 @@ export async function reconcilePendingRelicsOnChain(relics: RelayedRelic[]): Pro
       const tx = Transaction.from(Buffer.from(b64, 'base64'));
       const rawSig = tx.signatures?.[0]?.signature;
       if (rawSig) {
-        candidates.push({ idx: i, relic: r, sig: bs58.encode(rawSig) });
+        sigCandidates.push({ idx: i, relic: r, sig: bs58.encode(rawSig) });
+      }
+      const ix0 = tx.instructions?.[0];
+      const noncePubkey = ix0?.keys?.[0]?.pubkey?.toBase58();
+      if (noncePubkey && tx.recentBlockhash) {
+        nonceCandidates.push({
+          idx: i,
+          nonceAccount: noncePubkey,
+          expectedNonce: tx.recentBlockhash,
+        });
       }
     } catch {
       // Skip malformed durableTxBase64
     }
   }
 
-  if (candidates.length === 0) return relics;
+  if (sigCandidates.length === 0 && nonceCandidates.length === 0) return relics;
 
   try {
     const conn = getSolanaConnection(getServerSolanaRpcUrl());
-    const stRes = await conn.getSignatureStatuses(
-      candidates.map((c) => c.sig),
-      { searchTransactionHistory: true }
-    );
+    const [stRes, nonceStates] = await Promise.all([
+      sigCandidates.length > 0
+        ? conn.getSignatureStatuses(
+            sigCandidates.map((c) => c.sig),
+            { searchTransactionHistory: true }
+          )
+        : Promise.resolve(null),
+      nonceCandidates.length > 0
+        ? fetchVaultNoncePoolStates(
+            conn,
+            nonceCandidates.map((n) => n.nonceAccount)
+          )
+        : Promise.resolve(new Map()),
+    ]);
     const values = stRes?.value || [];
     const next = [...relics];
     const updates: Array<Promise<void>> = [];
 
-    for (let i = 0; i < candidates.length; i++) {
+    for (let i = 0; i < sigCandidates.length; i++) {
       const st = values[i];
       if (
         st &&
         !st.err &&
         (st.confirmationStatus === 'confirmed' || st.confirmationStatus === 'finalized')
       ) {
-        const { idx, relic, sig } = candidates[i];
+        const { idx, relic, sig } = sigCandidates[i];
         next[idx] = { ...relic, status: 'claimed', claimTx: sig };
         updates.push(persistConfirmedRelicSettlement(relic.id, sig));
+      }
+    }
+
+    for (const nc of nonceCandidates) {
+      if (next[nc.idx].status === 'claimed') continue;
+      const state = nonceStates.get(nc.nonceAccount);
+      if (state === null || (state && state.nonce !== nc.expectedNonce)) {
+        next[nc.idx] = { ...next[nc.idx], nonceSpent: true };
       }
     }
 
