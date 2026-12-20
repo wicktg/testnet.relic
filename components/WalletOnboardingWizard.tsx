@@ -30,7 +30,6 @@ import {
   RelicKeySolidIcon,
   RelicLockIcon,
   RelicSeedPillIcon,
-  RelicShieldSolidIcon,
   UsernameVerifiedTick,
 } from './RelicBrandIcons';
 import { copyTextSafe } from '@/lib/clipboard';
@@ -687,11 +686,7 @@ export function WalletOnboardingWizard({ onWalletReady, onError }: WalletOnboard
         {topHeader}
         <div className="flex flex-1 flex-col justify-between overflow-y-auto px-5 py-4">
           <div>
-            <div className="mb-2 inline-flex items-center gap-1.5 rounded-full bg-[#ead7be]/80 px-2.5 py-1 text-[11px] font-semibold text-[#593a29]">
-              <RelicLockIcon className="h-3.5 w-3.5" />
-              New Password
-            </div>
-            <h2 className="mt-1 text-[1.4rem] font-bold leading-tight tracking-[-0.03em] text-[#14100e]">
+            <h2 className="mt-2 text-[1.4rem] font-bold leading-tight tracking-[-0.03em] text-[#14100e]">
               Set a wallet password
             </h2>
             <p className="mt-1.5 text-[12.5px] leading-relaxed text-[#6b5e54]">
@@ -832,10 +827,6 @@ export function WalletOnboardingWizard({ onWalletReady, onError }: WalletOnboard
           {/* STEP 2: CREATE 8+ CHAR WALLET PASSWORD */}
           {step === 'password' && (
             <div>
-              <div className="mb-2 inline-flex items-center gap-1.5 rounded-full bg-[#ead7be]/80 px-2.5 py-1 text-[11px] font-semibold text-[#593a29]">
-                <RelicLockIcon className="h-3.5 w-3.5" />
-                Wallet Password
-              </div>
               <h2 className="text-[1.35rem] font-bold leading-tight tracking-[-0.03em] text-[#14100e]">
                 Create a password
               </h2>
@@ -974,10 +965,6 @@ export function WalletOnboardingWizard({ onWalletReady, onError }: WalletOnboard
           {/* STEP 4: CONFIRM 2 RANDOM WORDS */}
           {step === 'verify' && draft && (
             <div>
-              <div className="mb-2 inline-flex items-center gap-1.5 rounded-full bg-[#ead7be]/80 px-2.5 py-1 text-[11px] font-semibold text-[#593a29]">
-                <RelicShieldSolidIcon className="h-3.5 w-3.5" />
-                Final Step
-              </div>
               <h2 className="text-[1.35rem] font-bold leading-tight tracking-[-0.03em] text-[#14100e]">
                 Confirm two words
               </h2>
