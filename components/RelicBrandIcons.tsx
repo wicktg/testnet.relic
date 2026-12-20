@@ -40,14 +40,24 @@ export function RelicLockIcon({ className = 'h-5 w-5' }: IconProps) {
   return (
     <svg className={className} viewBox="0 0 24 24" fill="none" aria-hidden="true">
       <path
-        d="M7.8 10.2V8.2C7.8 5.88 9.68 4 12 4C14.32 4 16.2 5.88 16.2 8.2V10.2"
-        stroke="#593A29"
-        strokeWidth="2.2"
+        d="M8.2 10.4V8.1C8.2 5.95 9.9 4.2 12 4.2C14.1 4.2 15.8 5.95 15.8 8.1V10.4"
+        stroke="#4A3022"
+        strokeWidth="2.3"
         strokeLinecap="round"
       />
-      <rect x="5.2" y="9.8" width="13.6" height="10.4" rx="3.4" fill="#593A29" />
-      <circle cx="12" cy="14.6" r="1.5" fill="#F5EDE4" />
-      <rect x="11.2" y="15.2" width="1.6" height="2.4" rx="0.8" fill="#F5EDE4" />
+      <path
+        d="M6.4 9.8H17.6L19.2 12.2V18.2L17.2 20.4H6.8L4.8 18.2V12.2L6.4 9.8Z"
+        fill="#593A29"
+      />
+      <path
+        d="M6.4 9.8H12V20.4H6.8L4.8 18.2V12.2L6.4 9.8Z"
+        fill="#7A543E"
+        opacity="0.45"
+      />
+      <path
+        d="M12 13L13.4 14.3L12.7 15.4V17.4H11.3V15.4L10.6 14.3L12 13Z"
+        fill="#FAF8F5"
+      />
     </svg>
   );
 }
@@ -56,13 +66,24 @@ export function RelicUnlockIcon({ className = 'h-5 w-5' }: IconProps) {
   return (
     <svg className={className} viewBox="0 0 24 24" fill="none" aria-hidden="true">
       <path
-        d="M7.8 10.2V8C7.8 5.68 9.68 3.8 12 3.8C13.9 3.8 15.5 5.05 16 6.8"
-        stroke="currentColor"
-        strokeWidth="2.2"
+        d="M8.2 10.4V7.9C8.2 5.75 9.9 4 12 4C13.8 4 15.3 5.2 15.7 6.8"
+        stroke="#4A3022"
+        strokeWidth="2.3"
         strokeLinecap="round"
       />
-      <rect x="5.2" y="9.8" width="13.6" height="10.4" rx="3.4" fill="currentColor" />
-      <circle cx="12" cy="14.9" r="1.6" fill="#FAF8F5" />
+      <path
+        d="M6.4 9.8H17.6L19.2 12.2V18.2L17.2 20.4H6.8L4.8 18.2V12.2L6.4 9.8Z"
+        fill="#593A29"
+      />
+      <path
+        d="M6.4 9.8H12V20.4H6.8L4.8 18.2V12.2L6.4 9.8Z"
+        fill="#7A543E"
+        opacity="0.45"
+      />
+      <path
+        d="M12 13.4L13.3 14.7L12 16L10.7 14.7L12 13.4Z"
+        fill="#FAF8F5"
+      />
     </svg>
   );
 }
@@ -318,6 +339,19 @@ export function RelicCheckIcon({ className = 'h-3.5 w-3.5' }: IconProps) {
         strokeWidth="2.3"
         strokeLinecap="round"
         strokeLinejoin="round"
+      />
+    </svg>
+  );
+}
+
+export function RelicCloseIcon({ className = 'h-3.5 w-3.5' }: IconProps) {
+  return (
+    <svg className={className} viewBox="0 0 20 20" fill="none" aria-hidden="true">
+      <path
+        d="M5.4 5.4L14.6 14.6M14.6 5.4L5.4 14.6"
+        stroke="currentColor"
+        strokeWidth="2.2"
+        strokeLinecap="round"
       />
     </svg>
   );
