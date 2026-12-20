@@ -15,6 +15,9 @@ import {
 import bs58 from 'bs58';
 import nacl from 'tweetnacl';
 
+export const APP_DOMAIN = 'userelic.xyz';
+export const APP_ORIGIN = 'https://userelic.xyz';
+
 export const SOLANA_CLUSTER = 'devnet';
 export const SOLANA_RPC_URL = 'https://api.devnet.solana.com';
 export const SOLANA_EXPLORER_URL = 'https://explorer.solana.com';

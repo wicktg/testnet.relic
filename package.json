@@ -1,6 +1,7 @@
 {
   "name": "relic-mvp",
   "version": "0.1.0",
+  "homepage": "https://userelic.xyz",
   "private": true,
   "type": "module",
   "scripts": {

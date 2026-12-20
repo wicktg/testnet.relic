@@ -20,6 +20,7 @@ import {
   Transaction,
 } from '@solana/web3.js';
 import {
+  APP_ORIGIN,
   type RelicAsset,
   SOLANA_RPC_URL,
   createVaultDurableNonceAccount,
@@ -297,17 +298,26 @@ export function MobileWalletExperience() {
 
     setIsOnline(navigator.onLine);
     const currentUrl = new URL(window.location.href);
-    setMobileUrl(currentUrl.toString());
-    if (currentUrl.hostname === 'localhost' || currentUrl.hostname === '127.0.0.1') {
-      fetch('/api/lan')
-        .then((r) => (r.ok ? r.json() : null))
-        .then((data: { ip?: string } | null) => {
-          if (data?.ip) {
-            currentUrl.hostname = data.ip;
-            setMobileUrl(currentUrl.toString());
-          }
-        })
-        .catch(() => {});
+    const isLocalHost =
+      currentUrl.hostname === 'localhost' ||
+      currentUrl.hostname === '127.0.0.1' ||
+      currentUrl.hostname.startsWith('192.168.') ||
+      currentUrl.hostname.startsWith('10.');
+    if (isLocalHost) {
+      setMobileUrl(currentUrl.toString());
+      if (currentUrl.hostname === 'localhost' || currentUrl.hostname === '127.0.0.1') {
+        fetch('/api/lan')
+          .then((r) => (r.ok ? r.json() : null))
+          .then((data: { ip?: string } | null) => {
+            if (data?.ip) {
+              currentUrl.hostname = data.ip;
+              setMobileUrl(currentUrl.toString());
+            }
+          })
+          .catch(() => {});
+      }
+    } else {
+      setMobileUrl(`${APP_ORIGIN}/wallet`);
     }
 
     const loadCachedState = () => {

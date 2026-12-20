@@ -16,9 +16,37 @@ const jetbrainsMono = JetBrains_Mono({
 });
 
 export const metadata: Metadata = {
+  metadataBase: new URL('https://userelic.xyz'),
   title: 'Relic | Offline Solana Payments',
   description:
     'Send and receive SOL even without internet. Lock SOL in a durable nonce vault, sign offline Relics, and settle on Solana.',
+  applicationName: 'Relic',
+  alternates: {
+    canonical: '/',
+  },
+  openGraph: {
+    type: 'website',
+    url: 'https://userelic.xyz',
+    siteName: 'Relic',
+    title: 'Relic | Offline Solana Payments',
+    description:
+      'Send and receive SOL even without internet. Lock SOL in a durable nonce vault, sign offline Relics, and settle on Solana.',
+    images: [
+      {
+        url: '/images/og-relic.jpg',
+        width: 1408,
+        height: 768,
+        alt: 'Relic Offline SOL Payments',
+      },
+    ],
+  },
+  twitter: {
+    card: 'summary_large_image',
+    title: 'Relic | Offline Solana Payments',
+    description:
+      'Send and receive SOL even without internet. Lock SOL in a durable nonce vault, sign offline Relics, and settle on Solana.',
+    images: ['/images/og-relic.jpg'],
+  },
   manifest: '/manifest.webmanifest',
   icons: {
     icon: '/icon.svg',

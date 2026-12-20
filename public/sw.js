@@ -1,4 +1,4 @@
-const CACHE_NAME = 'relic-next-pwa-v2';
+const CACHE_NAME = 'relic-next-pwa-v3';
 const CORE_URLS = [
   '/',
   '/wallet',

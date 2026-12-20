@@ -1,7 +1,8 @@
 {
-  "name": "Relic · Offline Solana & USDC Relics",
+  "id": "https://userelic.xyz/wallet",
+  "name": "Relic · Offline Solana Payments",
   "short_name": "Relic",
-  "description": "Offline SOL and USDC payments settled on Solana.",
+  "description": "Offline SOL payments settled on Solana.",
   "start_url": "/wallet",
   "scope": "/",
   "display": "standalone",

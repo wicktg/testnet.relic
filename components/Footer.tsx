@@ -87,7 +87,7 @@ export function Footer() {
         </div>
 
         <div className="mt-12 flex flex-col items-start justify-between gap-3 border-t border-[#e6ded4] pt-6 text-[12px] text-[#8d7d71] sm:flex-row sm:items-center">
-          <span>© 2026 Relic. Built for offline-first Solana payments.</span>
+          <span>© 2026 Relic · userelic.xyz</span>
           <span className="font-mono-code text-[#7a543e]">Solana Devnet</span>
         </div>
       </div>

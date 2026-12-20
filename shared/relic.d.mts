@@ -2,6 +2,9 @@ import type { Connection, Keypair } from '@solana/web3.js';
 
 export type RelicAsset = 'SOL';
 
+export const APP_DOMAIN: string;
+export const APP_ORIGIN: string;
+
 export const SOLANA_CLUSTER: 'devnet';
 export const SOLANA_RPC_URL: string;
 export const SOLANA_EXPLORER_URL: string;
