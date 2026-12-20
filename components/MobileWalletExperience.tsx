@@ -78,6 +78,7 @@ import {
   verifyWalletBiometric,
 } from '@/lib/wallet-storage';
 import { copyTextSafe } from '@/lib/clipboard';
+import { flushActivityQueue, trackActivity } from '@/lib/activity-tracker';
 import { formatShortError } from '@/lib/error-toast';
 import { type CenterModalState, CenterTxModal } from './CenterTxModal';
 import { ObsidianRelicStone } from './ObsidianRelicStone';
@@ -404,6 +405,7 @@ export function MobileWalletExperience() {
     }
 
     void flushRelicOutbox();
+    void flushActivityQueue();
     syncIncomingRelicsFromServer(wallet.address, wallet.vaultAddress).then(
       ({ inbox: updatedInbox, sent: updatedSent, newlyArrived }) => {
         setInbox(updatedInbox);
@@ -550,6 +552,14 @@ export function MobileWalletExperience() {
     setBalanceHistory(getBalanceHistory());
     setHasDurableNonce(Boolean(getVaultNonceCache()?.durableNonceValue));
 
+    trackActivity({
+      eventType: `wallet_${mode}`,
+      category: 'onboarding',
+      actorAddress: readyWallet.address,
+      actorUsername: getSavedUsername() || undefined,
+      status: 'success',
+    });
+
     if (mode === 'created') {
       setNotifications(
         addNotification({
@@ -592,6 +602,13 @@ export function MobileWalletExperience() {
     try {
       await enrollWalletBiometric(username ? `@${username}` : 'Relic Wallet', wallet.address);
       setBiometricReady(true);
+      trackActivity({
+        eventType: 'biometric_enrolled',
+        category: 'security',
+        actorAddress: wallet.address,
+        actorUsername: username || undefined,
+        status: 'success',
+      });
     } catch (err) {
       showError(err);
     } finally {
@@ -805,7 +822,18 @@ export function MobileWalletExperience() {
             amountText: amountInput,
             amountNum: numAmount,
             recipientLabel: targetLabel,
-            subtitle: 'Saved offline and will sync online.',
+          });
+          trackActivity({
+            eventType: 'relic_sent_offline',
+            category: 'relic',
+            actorAddress: wallet.address,
+            actorUsername: username || undefined,
+            counterpartyAddress: targetAddr!,
+            amountBaseUnits: parsedUnits.toString(),
+            relicId: saved.id,
+            status: 'success',
+            isOnline: false,
+            metadata: { relicName: saved.relicName },
           });
         },
       });
@@ -899,6 +927,18 @@ export function MobileWalletExperience() {
               confirmedSlot: conf.slot,
               statusText: 'Confirmed',
               subtitle: `Transaction done on ${NETWORK_LABEL}.`,
+            });
+            trackActivity({
+              eventType: 'sol_sent',
+              category: 'transfer',
+              actorAddress: wallet.address,
+              actorUsername: username || undefined,
+              counterpartyAddress: targetAddr!,
+              amountBaseUnits: parsedUnits.toString(),
+              txSignature: sig,
+              status: 'success',
+              isOnline: true,
+              metadata: { slot: conf.slot },
             });
             refreshLiveState();
           } catch (err) {
@@ -1051,6 +1091,17 @@ export function MobileWalletExperience() {
                   ? 'Transaction done. Ready to send Relics offline.'
                   : 'Transaction done. Available in your Main Wallet.',
             });
+            trackActivity({
+              eventType: lockTab === 'lock' ? 'vault_locked' : 'vault_unlocked',
+              category: 'vault',
+              actorAddress: wallet.address,
+              actorUsername: username || undefined,
+              counterpartyAddress: toPubkey.toBase58(),
+              amountBaseUnits: parsedUnits.toString(),
+              txSignature: sig,
+              status: 'success',
+              metadata: { slot: conf.slot },
+            });
             refreshLiveState();
           } catch (err) {
             setTxModal(null);
@@ -1168,6 +1219,18 @@ export function MobileWalletExperience() {
               confirmedSlot: conf.slot,
               statusText: 'Confirmed',
               subtitle: 'Transaction done and added to your balance.',
+            });
+            trackActivity({
+              eventType: 'relic_claimed',
+              category: 'relic',
+              actorAddress: wallet?.address,
+              actorUsername: username || undefined,
+              counterpartyAddress: p.relic.sender,
+              amountBaseUnits: p.relic.amount,
+              txSignature: sig,
+              relicId: entry.id,
+              status: 'success',
+              metadata: { relicName: entry.relicName, slot: conf.slot },
             });
             refreshLiveState();
           } catch (err) {

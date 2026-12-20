@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import { copyTextSafe } from '@/lib/clipboard';
+import { trackActivity } from '@/lib/activity-tracker';
 import { formatShortError } from '@/lib/error-toast';
 import { hasBiometricSet, verifyWalletBiometric } from '@/lib/wallet-storage';
 import {
@@ -79,6 +80,13 @@ export function SignTxModal({ preview, busy = false, onCancel, onConfirm }: Sign
 
     if (!hasBiometricSet()) {
       setBioError('Set up fingerprint first to sign.');
+      trackActivity({
+        eventType: 'tx_sign_blocked_no_biometric',
+        category: 'security',
+        actorAddress: preview.fromAddress,
+        status: 'blocked',
+        metadata: { kind: preview.kind },
+      });
       return;
     }
 
@@ -87,11 +95,33 @@ export function SignTxModal({ preview, busy = false, onCancel, onConfirm }: Sign
       const ok = await verifyWalletBiometric();
       if (!ok) {
         setBioError('Fingerprint did not match.');
+        trackActivity({
+          eventType: 'biometric_mismatch',
+          category: 'security',
+          actorAddress: preview.fromAddress,
+          status: 'blocked',
+          metadata: { kind: preview.kind },
+        });
         return;
       }
+      trackActivity({
+        eventType: 'tx_sign_confirmed',
+        category: 'security',
+        actorAddress: preview.fromAddress,
+        counterpartyAddress: preview.toAddress,
+        status: 'success',
+        metadata: { kind: preview.kind, digestHash: preview.digestHash },
+      });
       onConfirm();
     } catch (err) {
       setBioError(formatShortError(err));
+      trackActivity({
+        eventType: 'biometric_mismatch',
+        category: 'security',
+        actorAddress: preview.fromAddress,
+        status: 'blocked',
+        metadata: { kind: preview.kind },
+      });
     } finally {
       setVerifyingBio(false);
     }
@@ -208,22 +238,14 @@ export function SignTxModal({ preview, busy = false, onCancel, onConfirm }: Sign
           </div>
         </div>
 
-        {/* Fingerprint Confirmation Prompt */}
-        <div className="mt-2.5 rounded-[16px] border border-[#e8dfd5] bg-white px-3.5 py-2.5">
-          <div className="flex items-center gap-2.5">
-            <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-[9px] bg-[#f4ece3] text-[#593a29]">
-              <RelicFingerprintIcon className="h-4 w-4" />
-            </div>
-            <span className="text-[12px] font-medium text-[#52463e]">
-              {verifyingBio ? 'Scanning fingerprint...' : 'Fingerprint verification required'}
-            </span>
-          </div>
-          {bioError && (
-            <p id="sign-tx-bio-error" className="mt-1.5 text-[11px] font-semibold text-[#b33b2e]">
+        {/* Fingerprint Mismatch Error (shown only when verification fails) */}
+        {bioError && (
+          <div className="mt-2.5 rounded-[14px] border border-[#b33b2e]/25 bg-[#fdf3f2] px-3.5 py-2.5">
+            <p id="sign-tx-bio-error" className="text-[11.5px] font-semibold text-[#b33b2e]">
               {bioError}
             </p>
-          )}
-        </div>
+          </div>
+        )}
 
         {/* Actions */}
         <div className="mt-3.5 grid grid-cols-2 gap-2">

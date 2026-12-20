@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import {
+  PROTOCOL_NETWORK,
   type RelicAsset,
   type SolanaRelicPayload,
   buildClaimAuthMessage,
@@ -37,12 +38,43 @@ export interface RelayedRelic {
   createdAt: number;
 }
 
+export type ActivityCategory =
+  | 'onboarding'
+  | 'security'
+  | 'transfer'
+  | 'vault'
+  | 'relic'
+  | 'navigation';
+
+export type ActivityStatus = 'initiated' | 'success' | 'failed' | 'blocked';
+
+export interface ActivityEventRecord {
+  id?: string;
+  eventType: string;
+  category: ActivityCategory;
+  actorAddress?: string;
+  actorUsername?: string;
+  counterpartyAddress?: string;
+  asset?: string;
+  amountBaseUnits?: string;
+  txSignature?: string;
+  relicId?: string;
+  status: ActivityStatus;
+  network?: string;
+  isOnline?: boolean;
+  devicePlatform?: string;
+  sessionId?: string;
+  metadata?: Record<string, unknown>;
+  createdAt: number;
+}
+
 export type StorageBackendMode = 'supabase' | 'redis' | 'local-file' | 'ephemeral';
 
 interface StoreShape {
   users: Record<string, DirectoryUser>;
   relics: RelayedRelic[];
   lastRelicNumber: number;
+  activities?: ActivityEventRecord[];
 }
 
 const MEMORY_GLOBAL = globalThis as typeof globalThis & {
@@ -54,6 +86,17 @@ const REDIS_USERS_KEY = 'relic:sol:v1:users';
 const REDIS_ADDRS_KEY = 'relic:sol:v1:addrs';
 const REDIS_RELICS_KEY = 'relic:sol:v1:relics';
 const REDIS_LAST_NUM_KEY = 'relic:sol:v1:last_num';
+const REDIS_ACTIVITY_KEY = 'relic:sol:v1:activity';
+
+const VALID_CATEGORIES = new Set<ActivityCategory>([
+  'onboarding',
+  'security',
+  'transfer',
+  'vault',
+  'relic',
+  'navigation',
+]);
+const VALID_STATUSES = new Set<ActivityStatus>(['initiated', 'success', 'failed', 'blocked']);
 
 const AUTH_MAX_SKEW_MS = 5 * 60_000;
 
@@ -196,6 +239,7 @@ function defaultStore(): StoreShape {
     users: {},
     relics: [],
     lastRelicNumber: 0,
+    activities: [],
   };
 }
 
@@ -211,6 +255,7 @@ export function readLocalFallbackStore(): StoreShape {
         users: parsed.users || {},
         relics: Array.isArray(parsed.relics) ? parsed.relics : [],
         lastRelicNumber: typeof parsed.lastRelicNumber === 'number' ? parsed.lastRelicNumber : 0,
+        activities: Array.isArray(parsed.activities) ? parsed.activities : [],
       };
       return MEMORY_GLOBAL.__relicSolanaServerStore;
     }
@@ -792,4 +837,170 @@ export async function markRelicClaimed(
     writeLocalFallbackStore(store);
   }
   return { ok: true };
+}
+
+function sanitizeActivityEvent(raw: Partial<ActivityEventRecord>): ActivityEventRecord | null {
+  const eventType = String(raw.eventType || '').trim().slice(0, 64);
+  if (!eventType) return null;
+
+  const category = VALID_CATEGORIES.has(raw.category as ActivityCategory)
+    ? (raw.category as ActivityCategory)
+    : 'navigation';
+  const status = VALID_STATUSES.has(raw.status as ActivityStatus)
+    ? (raw.status as ActivityStatus)
+    : 'success';
+
+  const actorAddress =
+    raw.actorAddress && isValidSolanaAddress(raw.actorAddress)
+      ? normalizeSolanaAddress(raw.actorAddress)
+      : undefined;
+  const counterpartyAddress =
+    raw.counterpartyAddress && isValidSolanaAddress(raw.counterpartyAddress)
+      ? normalizeSolanaAddress(raw.counterpartyAddress)
+      : undefined;
+
+  return {
+    eventType,
+    category,
+    actorAddress,
+    actorUsername: raw.actorUsername ? cleanUsername(raw.actorUsername).slice(0, 32) : undefined,
+    counterpartyAddress,
+    asset: raw.asset ? String(raw.asset).slice(0, 12) : 'SOL',
+    amountBaseUnits: raw.amountBaseUnits ? String(raw.amountBaseUnits).slice(0, 36) : undefined,
+    txSignature: raw.txSignature ? String(raw.txSignature).slice(0, 128) : undefined,
+    relicId: raw.relicId ? String(raw.relicId).slice(0, 128) : undefined,
+    status,
+    network: raw.network ? String(raw.network).slice(0, 32) : PROTOCOL_NETWORK,
+    isOnline: typeof raw.isOnline === 'boolean' ? raw.isOnline : undefined,
+    devicePlatform: raw.devicePlatform ? String(raw.devicePlatform).slice(0, 32) : undefined,
+    sessionId: raw.sessionId ? String(raw.sessionId).slice(0, 64) : undefined,
+    metadata:
+      raw.metadata && typeof raw.metadata === 'object' && !Array.isArray(raw.metadata)
+        ? raw.metadata
+        : {},
+    createdAt: typeof raw.createdAt === 'number' && Number.isFinite(raw.createdAt) ? raw.createdAt : Date.now(),
+  };
+}
+
+export async function saveActivityBatch(
+  rawEvents: Array<Partial<ActivityEventRecord>>
+): Promise<{ ok: boolean; count: number }> {
+  const cleaned = rawEvents
+    .slice(0, 50)
+    .map(sanitizeActivityEvent)
+    .filter((e): e is ActivityEventRecord => Boolean(e));
+
+  if (cleaned.length === 0) return { ok: true, count: 0 };
+
+  const sb = getSupabaseAdmin();
+  if (sb) {
+    const rows = cleaned.map((ev) => ({
+      event_type: ev.eventType,
+      category: ev.category,
+      actor_address: ev.actorAddress || null,
+      actor_username: ev.actorUsername || null,
+      counterparty_address: ev.counterpartyAddress || null,
+      asset: ev.asset || 'SOL',
+      amount_base_units: ev.amountBaseUnits || null,
+      tx_signature: ev.txSignature || null,
+      relic_id: ev.relicId || null,
+      status: ev.status,
+      network: ev.network || PROTOCOL_NETWORK,
+      is_online: typeof ev.isOnline === 'boolean' ? ev.isOnline : null,
+      device_platform: ev.devicePlatform || null,
+      session_id: ev.sessionId || null,
+      metadata: ev.metadata || {},
+      created_at: ev.createdAt,
+    }));
+    const { error } = await sb.from('relic_activity_logs').insert(rows);
+    if (!error) {
+      return { ok: true, count: cleaned.length };
+    }
+    // If table hasn't been migrated in SQL Editor yet, fall back to local store without failing client UX
+  }
+
+  if (getRedisConfig()) {
+    const cmds: Array<Array<string | number>> = cleaned.map((ev) => [
+      'LPUSH',
+      REDIS_ACTIVITY_KEY,
+      JSON.stringify(ev),
+    ]);
+    cmds.push(['LTRIM', REDIS_ACTIVITY_KEY, 0, 999]);
+    await redisPipeline(cmds);
+    return { ok: true, count: cleaned.length };
+  }
+
+  const store = readLocalFallbackStore();
+  const prev = Array.isArray(store.activities) ? store.activities : [];
+  store.activities = [...cleaned.reverse(), ...prev].slice(0, 500);
+  writeLocalFallbackStore(store);
+  return { ok: true, count: cleaned.length };
+}
+
+export async function listActivityEvents(filters?: {
+  address?: string;
+  eventType?: string;
+  category?: string;
+  limit?: number;
+}): Promise<ActivityEventRecord[]> {
+  const limit = Math.max(1, Math.min(200, Number(filters?.limit || 50)));
+  const addrNorm =
+    filters?.address && isValidSolanaAddress(filters.address)
+      ? normalizeSolanaAddress(filters.address)
+      : null;
+
+  const sb = getSupabaseAdmin();
+  if (sb) {
+    let query = sb
+      .from('relic_activity_logs')
+      .select('*')
+      .order('created_at', { ascending: false })
+      .limit(limit);
+
+    if (addrNorm) query = query.eq('actor_address', addrNorm);
+    if (filters?.eventType) query = query.eq('event_type', filters.eventType);
+    if (filters?.category) query = query.eq('category', filters.category);
+
+    const { data, error } = await query;
+    if (!error && data) {
+      return data.map((row) => ({
+        id: row.id ? String(row.id) : undefined,
+        eventType: String(row.event_type),
+        category: String(row.category) as ActivityCategory,
+        actorAddress: row.actor_address ? String(row.actor_address) : undefined,
+        actorUsername: row.actor_username ? String(row.actor_username) : undefined,
+        counterpartyAddress: row.counterparty_address ? String(row.counterparty_address) : undefined,
+        asset: row.asset ? String(row.asset) : 'SOL',
+        amountBaseUnits: row.amount_base_units ? String(row.amount_base_units) : undefined,
+        txSignature: row.tx_signature ? String(row.tx_signature) : undefined,
+        relicId: row.relic_id ? String(row.relic_id) : undefined,
+        status: String(row.status) as ActivityStatus,
+        network: row.network ? String(row.network) : PROTOCOL_NETWORK,
+        isOnline: typeof row.is_online === 'boolean' ? row.is_online : undefined,
+        devicePlatform: row.device_platform ? String(row.device_platform) : undefined,
+        sessionId: row.session_id ? String(row.session_id) : undefined,
+        metadata: (row.metadata || {}) as Record<string, unknown>,
+        createdAt: Number(row.created_at || 0),
+      }));
+    }
+  }
+
+  if (getRedisConfig()) {
+    const rawList = await redisExec<string[]>(['LRANGE', REDIS_ACTIVITY_KEY, 0, limit - 1]);
+    return (rawList || [])
+      .map((s) => {
+        try {
+          return JSON.parse(s) as ActivityEventRecord;
+        } catch {
+          return null;
+        }
+      })
+      .filter((e): e is ActivityEventRecord => Boolean(e))
+      .filter((e) => (!addrNorm || e.actorAddress === addrNorm) && (!filters?.eventType || e.eventType === filters.eventType));
+  }
+
+  const store = readLocalFallbackStore();
+  return (store.activities || [])
+    .filter((e) => (!addrNorm || e.actorAddress === addrNorm) && (!filters?.eventType || e.eventType === filters.eventType))
+    .slice(0, limit);
 }
