@@ -566,11 +566,7 @@ export function WalletOnboardingWizard({ onWalletReady, onError }: WalletOnboard
         {topHeader}
         <div className="flex flex-1 flex-col justify-between overflow-y-auto px-5 py-4">
           <div>
-            <div className="mb-2 inline-flex items-center gap-1.5 rounded-full bg-[#ead7be]/80 px-2.5 py-1 text-[11px] font-semibold text-[#593a29]">
-              {isPhrase ? <RelicSeedPillIcon className="h-3.5 w-3.5" /> : <RelicKeySolidIcon className="h-3.5 w-3.5" />}
-              {isPhrase ? '12-Word Phrase' : 'Private Key'}
-            </div>
-            <h2 className="mt-1 text-[1.4rem] font-bold leading-tight tracking-[-0.03em] text-[#14100e]">
+            <h2 className="mt-2 text-[1.4rem] font-bold leading-tight tracking-[-0.03em] text-[#14100e]">
               {isPhrase ? 'Enter your seed phrase' : 'Enter your private key'}
             </h2>
             <p className="mt-1.5 text-[12.5px] leading-relaxed text-[#6b5e54]">
@@ -646,7 +642,7 @@ export function WalletOnboardingWizard({ onWalletReady, onError }: WalletOnboard
                       onKeyDown={(e) => {
                         if (e.key === 'Enter' && canContinue) handleImportSecretContinue();
                       }}
-                      placeholder="Paste Base58 private key"
+                      placeholder="Paste private key"
                       autoComplete="off"
                       autoCapitalize="none"
                       spellCheck={false}
