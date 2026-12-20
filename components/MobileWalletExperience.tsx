@@ -902,7 +902,7 @@ export function MobileWalletExperience() {
           setTxModal({
             status: 'success',
             kind: 'relic',
-            title: 'Relic Sent',
+            title: 'Sent',
             asset: 'SOL',
             relicName: saved.relicName,
             amountText: amountInput,
