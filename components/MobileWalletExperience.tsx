@@ -781,8 +781,8 @@ export function MobileWalletExperience() {
 
   const handleMaxPress = () => {
     setAmountPristine(false);
-    const srcUnits = !isOnline ? vaultSolLamports : mainSolLamports;
     const feeReserve = 8_000n;
+    const srcUnits = !isOnline ? availableOfflineVaultLamports : mainSolLamports;
     if (srcUnits > feeReserve) {
       setAmountInput(formatAssetAmount(srcUnits - feeReserve, 'SOL'));
     } else if (srcUnits > 0n) {
@@ -839,6 +839,12 @@ export function MobileWalletExperience() {
     const autoOfflineRelic = !isOnline;
 
     if (autoOfflineRelic) {
+      const claimFeeReserve = 8_000n;
+      if (parsedUnits + claimFeeReserve > availableOfflineVaultLamports) {
+        showError('Not enough SOL in Offline Vault.');
+        return;
+      }
+
       const nonceBig = BigInt(Date.now());
       const expiry = BigInt(Math.floor(Date.now() / 1000) + 86400);
       const nonceCache = getVaultNonceCache();
@@ -1336,7 +1342,7 @@ export function MobileWalletExperience() {
           digestHash,
           nonceLabel: 'Durable Nonce',
           nonceValue: nonceVal,
-          feeText: '0 SOL · Paid by Vault',
+          feeText: '0 SOL',
           simulationStatus: 'Verified Signature',
           confirmLabel: 'Confirm & Claim',
         },
@@ -1449,6 +1455,22 @@ export function MobileWalletExperience() {
   if (!mounted) {
     return <div className="min-h-screen bg-[#faf8f5]" />;
   }
+
+  const pendingSentCommittedUnits = sentList.reduce((acc, s) => {
+    if (s.status === 'claimed') return acc;
+    try {
+      return acc + BigInt(s.payload.relic.amount || '0') + 8_000n;
+    } catch {
+      return acc;
+    }
+  }, 0n);
+  const availableOfflineVaultLamports =
+    vaultSolLamports > pendingSentCommittedUnits
+      ? vaultSolLamports - pendingSentCommittedUnits
+      : 0n;
+  const offlineVaultAvailText = hasLoadedBalances
+    ? formatAssetDisplay(availableOfflineVaultLamports, 'SOL')
+    : '0.000';
 
   const mainSolText = hasLoadedBalances ? formatAssetDisplay(mainSolLamports, 'SOL') : '0.000';
   const vaultSolText = hasLoadedBalances ? formatAssetDisplay(vaultSolLamports, 'SOL') : '0.000';
@@ -2458,7 +2480,7 @@ export function MobileWalletExperience() {
                           <span className="inline-flex items-center gap-1 font-semibold tabular-nums text-[#593a29]">
                             <span>Available:</span>
                             <SolSymbol className="h-3 w-3" />
-                            <span>{!isOnline ? vaultSolText : mainSolText}</span>
+                            <span>{!isOnline ? offlineVaultAvailText : mainSolText}</span>
                           </span>
                         </div>
                       </div>

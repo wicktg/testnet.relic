@@ -1,6 +1,8 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { Transaction } from '@solana/web3.js';
+import bs58 from 'bs58';
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import {
   PROTOCOL_NETWORK,
@@ -837,6 +839,97 @@ export async function markRelicClaimed(
     writeLocalFallbackStore(store);
   }
   return { ok: true };
+}
+
+async function persistConfirmedRelicSettlement(id: string, claimTx: string): Promise<void> {
+  const claimedAt = Date.now();
+  const sb = getSupabaseAdmin();
+  if (sb) {
+    await sb
+      .from('relic_transfers')
+      .update({ status: 'claimed', claim_tx: claimTx, claimed_at: claimedAt })
+      .eq('id', id);
+    return;
+  }
+
+  if (getRedisConfig()) {
+    const raw = await redisExec<string | null>(['HGET', REDIS_RELICS_KEY, id]);
+    if (raw) {
+      try {
+        const parsed = JSON.parse(raw) as RelayedRelic;
+        parsed.status = 'claimed';
+        parsed.claimTx = claimTx;
+        await redisExec(['HSET', REDIS_RELICS_KEY, id, JSON.stringify(parsed)]);
+      } catch {
+        // Ignore parse error
+      }
+    }
+    return;
+  }
+
+  const store = readLocalFallbackStore();
+  const idx = store.relics.findIndex((r) => r.id === id);
+  if (idx !== -1) {
+    store.relics[idx] = { ...store.relics[idx], status: 'claimed', claimTx };
+    writeLocalFallbackStore(store);
+  }
+}
+
+/**
+ * Reconciles pending Relics whose own embedded durable-nonce tx signature has ALREADY confirmed on-chain
+ * (for example if the claimer closed the browser right after broadcast before PATCH /api/network ran).
+ * Never auto-removes Relics whose own transaction has not settled on-chain.
+ */
+export async function reconcilePendingRelicsOnChain(relics: RelayedRelic[]): Promise<RelayedRelic[]> {
+  const candidates: Array<{ idx: number; relic: RelayedRelic; sig: string }> = [];
+  for (let i = 0; i < relics.length && candidates.length < 20; i++) {
+    const r = relics[i];
+    if (r.status !== 'pending') continue;
+    const b64 = (r.payload as unknown as SolanaRelicPayload)?.durableTxBase64;
+    if (!b64) continue;
+    try {
+      const tx = Transaction.from(Buffer.from(b64, 'base64'));
+      const rawSig = tx.signatures?.[0]?.signature;
+      if (rawSig) {
+        candidates.push({ idx: i, relic: r, sig: bs58.encode(rawSig) });
+      }
+    } catch {
+      // Skip malformed durableTxBase64
+    }
+  }
+
+  if (candidates.length === 0) return relics;
+
+  try {
+    const conn = getSolanaConnection(getServerSolanaRpcUrl());
+    const stRes = await conn.getSignatureStatuses(
+      candidates.map((c) => c.sig),
+      { searchTransactionHistory: true }
+    );
+    const values = stRes?.value || [];
+    const next = [...relics];
+    const updates: Array<Promise<void>> = [];
+
+    for (let i = 0; i < candidates.length; i++) {
+      const st = values[i];
+      if (
+        st &&
+        !st.err &&
+        (st.confirmationStatus === 'confirmed' || st.confirmationStatus === 'finalized')
+      ) {
+        const { idx, relic, sig } = candidates[i];
+        next[idx] = { ...relic, status: 'claimed', claimTx: sig };
+        updates.push(persistConfirmedRelicSettlement(relic.id, sig));
+      }
+    }
+
+    if (updates.length > 0) {
+      await Promise.allSettled(updates);
+    }
+    return next;
+  } catch {
+    return relics;
+  }
 }
 
 function sanitizeActivityEvent(raw: Partial<ActivityEventRecord>): ActivityEventRecord | null {

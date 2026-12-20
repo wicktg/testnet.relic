@@ -1,6 +1,10 @@
 export function formatShortError(input: unknown): string {
   const raw = (input instanceof Error ? input.message : String(input || '')).trim();
-  const lower = raw.toLowerCase();
+  const extraLogs =
+    input && typeof input === 'object' && 'logs' in input && Array.isArray((input as { logs?: unknown }).logs)
+      ? (input as { logs: unknown[] }).logs.join(' ')
+      : '';
+  const lower = `${raw} ${extraLogs}`.toLowerCase();
 
   if (!raw) return 'Something went wrong. Try again.';
   if (lower.includes('fingerprint did not match') || lower.includes('biometric')) {
@@ -36,7 +40,16 @@ export function formatShortError(input: unknown): string {
   if (lower.includes('attempt to debit') || lower.includes('prior credit')) {
     return 'Not enough SOL in wallet.';
   }
-  if (lower.includes('insufficient') || lower.includes('exceeds') || lower.includes('0x1')) {
+  if (lower.includes('invalidaccountforfee')) {
+    return 'Vault has no SOL for fee.';
+  }
+  if (
+    lower.includes('insufficient') ||
+    lower.includes('exceeds') ||
+    lower.includes('0x1') ||
+    lower.includes('custom(1)') ||
+    lower.includes('"custom":1')
+  ) {
     return 'Not enough SOL balance.';
   }
   if (lower.includes('429') || lower.includes('airdrop') || lower.includes('rate limit')) {

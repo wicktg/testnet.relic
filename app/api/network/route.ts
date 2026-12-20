@@ -10,6 +10,7 @@ import {
   listDirectoryUsers,
   listRelics,
   markRelicClaimed,
+  reconcilePendingRelicsOnChain,
   saveRelayedRelic,
   type RelayedRelic,
   upsertDirectoryUser,
@@ -68,9 +69,10 @@ export async function GET(req: NextRequest) {
     for (const r of [...incoming.relics, ...(vaultIncoming?.relics || [])]) {
       combinedMap.set(r.id, r);
     }
-    const combinedIncoming = [...combinedMap.values()].sort(
+    const combinedRaw = [...combinedMap.values()].sort(
       (a, b) => (b.createdAt || 0) - (a.createdAt || 0)
     );
+    const combinedIncoming = await reconcilePendingRelicsOnChain(combinedRaw);
 
     return NextResponse.json({
       incoming: combinedIncoming,
