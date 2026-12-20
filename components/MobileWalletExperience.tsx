@@ -17,14 +17,18 @@ import {
   SystemProgram,
   Transaction,
 } from '@solana/web3.js';
+import bs58 from 'bs58';
 import {
   APP_ORIGIN,
+  RELIC_COMPUTE_UNIT_LIMIT,
   type RelicAsset,
   SOLANA_CLUSTER,
+  buildPriorityFeeInstructions,
   computeRelicDigestHex,
   computeTransactionDigestHex,
   confirmTransactionHttp,
   createVaultDurableNonceAccount,
+  estimatePriorityMicroLamports,
   fetchDurableNonceState,
   fetchSolanaWalletBalances,
   formatAssetAmount,
@@ -778,7 +782,10 @@ export function MobileWalletExperience() {
   const handleMaxPress = () => {
     setAmountPristine(false);
     const srcUnits = !isOnline ? vaultSolLamports : mainSolLamports;
-    if (srcUnits > 0n) {
+    const feeReserve = 8_000n;
+    if (srcUnits > feeReserve) {
+      setAmountInput(formatAssetAmount(srcUnits - feeReserve, 'SOL'));
+    } else if (srcUnits > 0n) {
       setAmountInput(formatAssetAmount(srcUnits, 'SOL'));
     } else {
       setAmountInput('0.000');
@@ -937,7 +944,15 @@ export function MobileWalletExperience() {
     try {
       const conn = getSolanaConnection(getClientSolanaRpcUrl());
       const destPub = new PublicKey(targetAddr);
+      const priorityMicro = await estimatePriorityMicroLamports(conn, [
+        wallet.address,
+        targetAddr,
+      ]);
       const tx = new Transaction().add(
+        ...buildPriorityFeeInstructions({
+          units: RELIC_COMPUTE_UNIT_LIMIT,
+          microLamports: priorityMicro,
+        }),
         SystemProgram.transfer({
           fromPubkey: wallet.mainKeypair.publicKey,
           toPubkey: destPub,
@@ -1095,7 +1110,15 @@ export function MobileWalletExperience() {
     setLockBusy(true);
     try {
       const conn = getSolanaConnection(getClientSolanaRpcUrl());
+      const priorityMicro = await estimatePriorityMicroLamports(conn, [
+        fromKeypair.publicKey.toBase58(),
+        toPubkey.toBase58(),
+      ]);
       const tx = new Transaction().add(
+        ...buildPriorityFeeInstructions({
+          units: RELIC_COMPUTE_UNIT_LIMIT,
+          microLamports: priorityMicro,
+        }),
         SystemProgram.transfer({
           fromPubkey: fromKeypair.publicKey,
           toPubkey,
@@ -1330,14 +1353,45 @@ export function MobileWalletExperience() {
           });
           try {
             const conn = getSolanaConnection(getClientSolanaRpcUrl());
-            const sig = await conn.sendRawTransaction(txBytes, {
-              skipPreflight: false,
-              preflightCommitment: 'confirmed',
-              maxRetries: 5,
-            });
-            const conf = await confirmTransactionHttp(conn, sig, {
-              rawTransaction: txBytes,
-            });
+            let sig: string;
+            let conf: { confirmed: boolean; confirmationStatus: string; slot: number | null };
+            try {
+              sig = await conn.sendRawTransaction(txBytes, {
+                skipPreflight: false,
+                preflightCommitment: 'confirmed',
+                maxRetries: 5,
+              });
+              conf = await confirmTransactionHttp(conn, sig, {
+                rawTransaction: txBytes,
+              });
+            } catch (sendErr) {
+              // If RPC simulation says nonce/fee already settled by another tab/retry, recover tx status directly
+              const embeddedSigBytes = embeddedTx.signatures?.[0]?.signature;
+              if (embeddedSigBytes) {
+                const candidateSig = bs58.encode(embeddedSigBytes);
+                const statusCheck = await conn
+                  .getSignatureStatuses([candidateSig], { searchTransactionHistory: true })
+                  .catch(() => null);
+                const existingStatus = statusCheck?.value?.[0];
+                if (
+                  existingStatus &&
+                  !existingStatus.err &&
+                  (existingStatus.confirmationStatus === 'confirmed' ||
+                    existingStatus.confirmationStatus === 'finalized')
+                ) {
+                  sig = candidateSig;
+                  conf = {
+                    confirmed: true,
+                    confirmationStatus: existingStatus.confirmationStatus,
+                    slot: existingStatus.slot || null,
+                  };
+                } else {
+                  throw sendErr;
+                }
+              } else {
+                throw sendErr;
+              }
+            }
 
             const updated = [...inbox];
             updated[idx] = { ...entry, status: 'claimed', claimTx: sig };

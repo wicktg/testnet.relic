@@ -3,6 +3,7 @@ import { wordlist } from '@scure/bip39/wordlists/english.js';
 import { hmac } from '@noble/hashes/hmac.js';
 import { sha256, sha512 } from '@noble/hashes/sha2.js';
 import {
+  ComputeBudgetProgram,
   Connection,
   Keypair,
   LAMPORTS_PER_SOL,
@@ -12,6 +13,43 @@ import {
   SystemProgram,
   Transaction,
 } from '@solana/web3.js';
+
+export const RELIC_COMPUTE_UNIT_LIMIT = 1500;
+export const DEFAULT_PRIORITY_MICRO_LAMPORTS = 250_000;
+
+export function buildPriorityFeeInstructions({
+  units = RELIC_COMPUTE_UNIT_LIMIT,
+  microLamports = DEFAULT_PRIORITY_MICRO_LAMPORTS,
+} = {}) {
+  return [
+    ComputeBudgetProgram.setComputeUnitLimit({ units }),
+    ComputeBudgetProgram.setComputeUnitPrice({ microLamports }),
+  ];
+}
+
+export async function estimatePriorityMicroLamports(connection, lockedWritableAccounts = []) {
+  try {
+    const pubkeys = lockedWritableAccounts
+      .filter((a) => isValidSolanaAddress(a))
+      .map((a) => new PublicKey(a));
+    const samples = await connection.getRecentPrioritizationFees(
+      pubkeys.length > 0 ? { lockedWritableAccounts: pubkeys } : undefined
+    );
+    if (Array.isArray(samples) && samples.length > 0) {
+      const sorted = samples
+        .map((s) => Number(s?.prioritizationFee || 0))
+        .filter((n) => Number.isFinite(n) && n >= 0)
+        .sort((a, b) => a - b);
+      if (sorted.length > 0) {
+        const p75 = sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * 0.75))];
+        return Math.min(2_000_000, Math.max(DEFAULT_PRIORITY_MICRO_LAMPORTS, Math.round(p75)));
+      }
+    }
+  } catch {
+    // Fallback to fast default
+  }
+  return DEFAULT_PRIORITY_MICRO_LAMPORTS;
+}
 import bs58 from 'bs58';
 import nacl from 'tweetnacl';
 
@@ -331,6 +369,8 @@ export function buildSignedDurableRelicTx({
   amountBaseUnits,
   nonceAccountAddress,
   durableNonceValue,
+  priorityMicroLamports = DEFAULT_PRIORITY_MICRO_LAMPORTS,
+  computeUnits = RELIC_COMPUTE_UNIT_LIMIT,
 }) {
   if (asset !== 'SOL') {
     throw new Error(`Unsupported Relic asset: ${asset}`);
@@ -350,6 +390,11 @@ export function buildSignedDurableRelicTx({
       }),
     },
   });
+
+  // nonceAdvance remains instruction[0]; ComputeBudget instructions follow to lift Mainnet leader priority
+  if (priorityMicroLamports > 0) {
+    tx.add(...buildPriorityFeeInstructions({ units: computeUnits, microLamports: priorityMicroLamports }));
+  }
 
   tx.add(
     SystemProgram.transfer({
@@ -376,6 +421,7 @@ export async function signRelicOffline({
   expiry,
   durableNonceAccount = null,
   durableNonceValue = null,
+  priorityMicroLamports = DEFAULT_PRIORITY_MICRO_LAMPORTS,
 }) {
   const meta = ASSET_META[asset];
   if (!meta) throw new Error(`Unsupported asset: ${asset}`);
@@ -414,6 +460,7 @@ export async function signRelicOffline({
       amountBaseUnits: amountBig,
       nonceAccountAddress: durableNonceAccount,
       durableNonceValue,
+      priorityMicroLamports,
     });
   }
 
@@ -548,16 +595,18 @@ export async function confirmTransactionHttp(
   connection,
   signature,
   {
-    timeoutMs = 55000,
-    pollIntervalMs = 1100,
+    timeoutMs = 90_000,
+    pollIntervalMs = 800,
     lastValidBlockHeight = null,
     rawTransaction = null,
-    rebroadcastIntervalMs = 3200,
+    rebroadcastIntervalMs = 1800,
   } = {}
 ) {
   const started = Date.now();
   let lastRebroadcastAt = Date.now();
+  let pollCount = 0;
   while (Date.now() - started < timeoutMs) {
+    pollCount++;
     try {
       if (rawTransaction && Date.now() - lastRebroadcastAt >= rebroadcastIntervalMs) {
         lastRebroadcastAt = Date.now();
@@ -581,6 +630,31 @@ export async function confirmTransactionHttp(
           };
         }
       }
+
+      // Cross-check full transaction record periodically if status index lags behind
+      if (pollCount % 4 === 0 && typeof connection.getTransaction === 'function') {
+        try {
+          const fullTx = await connection.getTransaction(signature, {
+            commitment: 'confirmed',
+            maxSupportedTransactionVersion: 0,
+          });
+          if (fullTx) {
+            if (fullTx.meta?.err) {
+              throw new Error(`Transaction failed on-chain: ${JSON.stringify(fullTx.meta.err)}`);
+            }
+            return {
+              confirmed: true,
+              confirmationStatus: 'confirmed',
+              slot: fullTx.slot || null,
+            };
+          }
+        } catch (txErr) {
+          if (txErr instanceof Error && txErr.message.includes('failed on-chain')) {
+            throw txErr;
+          }
+        }
+      }
+
       if (lastValidBlockHeight) {
         try {
           const height = await connection.getBlockHeight('confirmed');
@@ -640,8 +714,12 @@ export async function createVaultDurableNonceAccount({
   vaultKeypair,
 }) {
   const nonceKeypair = Keypair.generate();
-  const rentLamports = await connection.getMinimumBalanceForRentExemption(NONCE_ACCOUNT_LENGTH);
+  const [rentLamports, priorityMicro] = await Promise.all([
+    connection.getMinimumBalanceForRentExemption(NONCE_ACCOUNT_LENGTH),
+    estimatePriorityMicroLamports(connection, [payerKeypair.publicKey.toBase58()]),
+  ]);
   const tx = new Transaction().add(
+    ...buildPriorityFeeInstructions({ units: 2500, microLamports: priorityMicro }),
     SystemProgram.createNonceAccount({
       fromPubkey: payerKeypair.publicKey,
       noncePubkey: nonceKeypair.publicKey,

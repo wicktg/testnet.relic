@@ -1,10 +1,12 @@
-import type { Connection, Keypair, Transaction } from '@solana/web3.js';
+import type { Connection, Keypair, Transaction, TransactionInstruction } from '@solana/web3.js';
 
 export type RelicAsset = 'SOL';
 export type SolanaCluster = 'mainnet-beta' | 'devnet';
 
 export const APP_DOMAIN: string;
 export const APP_ORIGIN: string;
+export const RELIC_COMPUTE_UNIT_LIMIT: number;
+export const DEFAULT_PRIORITY_MICRO_LAMPORTS: number;
 
 export const SOLANA_CLUSTER: SolanaCluster;
 export const SOLANA_RPC_URL: string;
@@ -91,6 +93,27 @@ export function verifyAuthSignature(address: string, message: string, signatureB
 export function computeTransactionDigestHex(tx: Transaction): string;
 export function computeRelicDigestHex(relicBody: SolanaRelicBody): string;
 
+export function buildPriorityFeeInstructions(options?: {
+  units?: number;
+  microLamports?: number;
+}): TransactionInstruction[];
+
+export function estimatePriorityMicroLamports(
+  connection: Connection,
+  lockedWritableAccounts?: string[]
+): Promise<number>;
+
+export function buildSignedDurableRelicTx(args: {
+  vaultKeypair: Keypair;
+  receiverAddress: string;
+  asset?: RelicAsset;
+  amountBaseUnits: bigint | string;
+  nonceAccountAddress: string;
+  durableNonceValue: string;
+  priorityMicroLamports?: number;
+  computeUnits?: number;
+}): string;
+
 export function signRelicOffline(args: {
   mainAddress?: string;
   vaultSecretKeyBase58: string;
@@ -101,6 +124,7 @@ export function signRelicOffline(args: {
   expiry: bigint | string;
   durableNonceAccount?: string | null;
   durableNonceValue?: string | null;
+  priorityMicroLamports?: number;
 }): Promise<SolanaRelicPayload>;
 
 export function verifyRelicOffline(

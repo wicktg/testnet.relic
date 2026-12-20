@@ -186,6 +186,12 @@ test('direct durable transaction helper embeds valid feePayer and Vault signatur
   const tx = Transaction.from(Buffer.from(txB64, 'base64'));
   assert.equal(tx.feePayer?.toBase58(), alice.vaultAddress);
   assert.equal(tx.verifySignatures(false), true);
+  // nonceAdvance MUST be instruction[0], followed by ComputeBudget priority fee instructions + transfer
+  assert.equal(tx.instructions.length, 4);
+  assert.equal(tx.instructions[0].programId.toBase58(), '11111111111111111111111111111111');
+  assert.equal(tx.instructions[1].programId.toBase58(), 'ComputeBudget111111111111111111111111111111');
+  assert.equal(tx.instructions[2].programId.toBase58(), 'ComputeBudget111111111111111111111111111111');
+  assert.equal(tx.instructions[3].programId.toBase58(), '11111111111111111111111111111111');
 });
 
 test('Mainnet cluster default, Ed25519 API auth verification, and SHA-256 tx/Relic digest helpers', async () => {

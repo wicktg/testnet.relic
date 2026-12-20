@@ -52,12 +52,76 @@ export async function POST(req: NextRequest) {
     }
 
     const upstreamUrl = getServerSolanaRpcUrl();
+    const bodyText = JSON.stringify(body);
+    const hasSendTx = Array.isArray(body)
+      ? body.some((item) => (item as { method?: string })?.method === 'sendTransaction')
+      : (body as { method?: string })?.method === 'sendTransaction';
+
+    const shouldFanout =
+      hasSendTx &&
+      SOLANA_CLUSTER === 'mainnet-beta' &&
+      !upstreamUrl.includes('api.mainnet-beta.solana.com');
+
+    if (shouldFanout) {
+      const [primaryRes, fallbackRes] = await Promise.allSettled([
+        fetch(upstreamUrl, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: bodyText,
+          cache: 'no-store',
+        }),
+        fetch('https://api.mainnet-beta.solana.com', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: bodyText,
+          cache: 'no-store',
+        }),
+      ]);
+
+      const readRes = async (settled: PromiseSettledResult<Response>) => {
+        if (settled.status !== 'fulfilled') return null;
+        try {
+          const text = await settled.value.text();
+          return { status: settled.value.status, text };
+        } catch {
+          return null;
+        }
+      };
+
+      const [primary, fallback] = await Promise.all([readRes(primaryRes), readRes(fallbackRes)]);
+      if (primary && primary.status >= 200 && primary.status < 300) {
+        try {
+          const parsed = JSON.parse(primary.text) as { error?: unknown };
+          if (!parsed?.error || !fallback || fallback.status < 200 || fallback.status >= 300) {
+            return new NextResponse(primary.text, {
+              status: primary.status,
+              headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' },
+            });
+          }
+        } catch {
+          // Fallback check below
+        }
+      }
+      if (fallback && fallback.status >= 200 && fallback.status < 300) {
+        return new NextResponse(fallback.text, {
+          status: fallback.status,
+          headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' },
+        });
+      }
+      if (primary) {
+        return new NextResponse(primary.text, {
+          status: primary.status,
+          headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' },
+        });
+      }
+    }
+
     const res = await fetch(upstreamUrl, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
       },
-      body: JSON.stringify(body),
+      body: bodyText,
       cache: 'no-store',
     });
 
