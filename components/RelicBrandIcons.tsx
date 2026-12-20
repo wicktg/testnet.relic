@@ -388,6 +388,45 @@ export function RelicExternalArrowIcon({ className = 'h-3 w-3' }: IconProps) {
   );
 }
 
+export function RelicFingerprintIcon({ className = 'h-5 w-5' }: IconProps) {
+  return (
+    <svg className={className} viewBox="0 0 24 24" fill="none" aria-hidden="true">
+      <path
+        d="M12 3.2C7.4 3.2 3.8 6.8 3.8 11.4V14.2"
+        stroke="currentColor"
+        strokeWidth="1.9"
+        strokeLinecap="round"
+        opacity="0.45"
+      />
+      <path
+        d="M20.2 14.2V11.4C20.2 8.1 18.3 5.2 15.5 3.9"
+        stroke="currentColor"
+        strokeWidth="1.9"
+        strokeLinecap="round"
+        opacity="0.45"
+      />
+      <path
+        d="M6.8 17.5V11.6C6.8 8.7 9.1 6.4 12 6.4C14.9 6.4 17.2 8.7 17.2 11.6V16.2"
+        stroke="currentColor"
+        strokeWidth="2"
+        strokeLinecap="round"
+      />
+      <path
+        d="M9.6 19.6V11.8C9.6 10.4 10.7 9.3 12 9.3C13.3 9.3 14.4 10.4 14.4 11.8V14.8C14.4 16.7 13.7 18.5 12.6 20"
+        stroke="currentColor"
+        strokeWidth="2"
+        strokeLinecap="round"
+      />
+      <path
+        d="M12 12.2V16.4"
+        stroke="#7A543E"
+        strokeWidth="2.1"
+        strokeLinecap="round"
+      />
+    </svg>
+  );
+}
+
 export function ActivitySentStoneIcon({ className = 'h-5 w-5' }: IconProps) {
   return (
     <svg className={className} viewBox="0 0 24 24" fill="none" aria-hidden="true">

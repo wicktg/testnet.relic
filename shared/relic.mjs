@@ -436,10 +436,12 @@ export async function verifyRelicOffline(
   {
     expectedNetwork = PROTOCOL_NETWORK,
     expectedReceiver = null,
+    expectedReceivers = null,
     minTtlSeconds = 60,
     nowSeconds = Math.floor(Date.now() / 1000),
     seenNonces = null,
     recordSeen = false,
+    ignoreExpiry = false,
   } = {}
 ) {
   if (!payload || typeof payload !== 'object' || !payload.relic || !payload.signature) {
@@ -460,8 +462,17 @@ export async function verifyRelicOffline(
   if (!isValidSolanaAddress(r.vault) || !isValidSolanaAddress(r.receiver)) {
     return { valid: false, reason: 'Invalid Solana sender or receiver address' };
   }
-  if (expectedReceiver && normalizeSolanaAddress(r.receiver) !== normalizeSolanaAddress(expectedReceiver)) {
-    return { valid: false, reason: 'Relic is addressed to a different wallet' };
+  const allowedReceivers = Array.isArray(expectedReceivers)
+    ? expectedReceivers.filter(Boolean).map((a) => normalizeSolanaAddress(a))
+    : expectedReceiver
+      ? [normalizeSolanaAddress(expectedReceiver)]
+      : null;
+
+  if (allowedReceivers && allowedReceivers.length > 0) {
+    const recNorm = normalizeSolanaAddress(r.receiver);
+    if (!allowedReceivers.includes(recNorm)) {
+      return { valid: false, reason: 'Relic is addressed to a different wallet' };
+    }
   }
 
   let amountBig;
@@ -477,11 +488,13 @@ export async function verifyRelicOffline(
   if (amountBig <= 0n) {
     return { valid: false, reason: 'Relic amount must be positive' };
   }
-  if (expiryNum <= nowSeconds) {
-    return { valid: false, reason: 'This Relic has already expired.' };
-  }
-  if (expiryNum - nowSeconds < minTtlSeconds) {
-    return { valid: false, reason: `Relic expires within ${minTtlSeconds}s safety buffer` };
+  if (!ignoreExpiry) {
+    if (expiryNum <= nowSeconds) {
+      return { valid: false, reason: 'This Relic has already expired.' };
+    }
+    if (expiryNum - nowSeconds < minTtlSeconds) {
+      return { valid: false, reason: `Relic expires within ${minTtlSeconds}s safety buffer` };
+    }
   }
 
   const key = nonceKey(r.vault, r.nonce);

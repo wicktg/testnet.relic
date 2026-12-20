@@ -9,8 +9,6 @@ import {
   ChevronLeft,
   ChevronRight,
   Copy,
-  Eye,
-  EyeOff,
   Trash2,
   X,
 } from 'lucide-react';
@@ -48,6 +46,7 @@ import {
   type WalletRecord,
   addNotification,
   clearNotifications,
+  enrollWalletBiometric,
   flushRelicOutbox,
   getBalanceHistory,
   getCachedBalances,
@@ -58,6 +57,7 @@ import {
   getSavedWallet,
   getSentRelics,
   getVaultNonceCache,
+  hasBiometricSet,
   hasWalletSetup,
   hydrateLocalDatabase,
   lockWalletSession,
@@ -73,11 +73,9 @@ import {
   saveInbox,
   saveSentRelic,
   saveVaultNonceCache,
-  setWalletPassword,
   syncIncomingRelicsFromServer,
   syncRelicSendAndOutbox,
-  validatePassword,
-  verifyWalletPassword,
+  verifyWalletBiometric,
 } from '@/lib/wallet-storage';
 import { copyTextSafe } from '@/lib/clipboard';
 import { formatShortError } from '@/lib/error-toast';
@@ -90,10 +88,10 @@ import {
   AssetSymbol,
   RelicBellSolidIcon,
   RelicCrystalNavIcon,
+  RelicFingerprintIcon,
   RelicGearIcon,
   RelicKeySolidIcon,
   RelicLockIcon,
-  RelicPasscodeSolidIcon,
   RelicPendingBadgeIcon,
   RelicReceiveIcon,
   RelicSendIcon,
@@ -204,6 +202,8 @@ export function MobileWalletExperience() {
   const [mounted, setMounted] = useState(false);
   const [isMobileView, setIsMobileView] = useState(false);
   const [unlocked, setUnlocked] = useState(false);
+  const [biometricReady, setBiometricReady] = useState(false);
+  const [bioSetupBusy, setBioSetupBusy] = useState(false);
   const [wallet, setWallet] = useState<WalletRecord | null>(null);
   const [username, setUsername] = useState<string | null>(null);
   const [promptUsername, setPromptUsername] = useState('');
@@ -243,16 +243,11 @@ export function MobileWalletExperience() {
 
   // Settings Modal Sub-views
   const [settingsTab, setSettingsTab] = useState<
-    'menu' | 'phrase' | 'privateKey' | 'password' | 'reset'
+    'menu' | 'phrase' | 'privateKey' | 'reset'
   >('menu');
-  const [settingsPw, setSettingsPw] = useState('');
+  const [settingsBioBusy, setSettingsBioBusy] = useState(false);
   const [settingsSecretUnlocked, setSettingsSecretUnlocked] = useState(false);
   const [copiedSecret, setCopiedSecret] = useState(false);
-  const [curPw, setCurPw] = useState('');
-  const [nextPw, setNextPw] = useState('');
-  const [nextPwConfirm, setNextPwConfirm] = useState('');
-  const [showChangePw, setShowChangePw] = useState(false);
-  const [pwChangeOk, setPwChangeOk] = useState(false);
 
   // Lock / Vault Flows
   const [lockTab, setLockTab] = useState<'lock' | 'unlock'>('lock');
@@ -339,6 +334,7 @@ export function MobileWalletExperience() {
         if (saved) {
           setWallet(saved);
           setUnlocked(true);
+          setBiometricReady(hasBiometricSet());
           setUsername(getSavedUsername());
           setSentList(getSentRelics());
           setRecentRecipients(getRecentRecipients());
@@ -408,7 +404,7 @@ export function MobileWalletExperience() {
     }
 
     void flushRelicOutbox();
-    syncIncomingRelicsFromServer(wallet.address).then(
+    syncIncomingRelicsFromServer(wallet.address, wallet.vaultAddress).then(
       ({ inbox: updatedInbox, sent: updatedSent, newlyArrived }) => {
         setInbox(updatedInbox);
         setSentList(updatedSent);
@@ -546,6 +542,7 @@ export function MobileWalletExperience() {
   const handleWalletReady = (readyWallet: WalletRecord, mode: 'created' | 'imported' | 'unlocked') => {
     setWallet(readyWallet);
     setUnlocked(true);
+    setBiometricReady(hasBiometricSet());
     setUsername(getSavedUsername());
     setSentList(getSentRelics());
     setRecentRecipients(getRecentRecipients());
@@ -589,15 +586,24 @@ export function MobileWalletExperience() {
     }
   };
 
+  const handleEnrollExistingBiometric = async () => {
+    if (!wallet || bioSetupBusy) return;
+    setBioSetupBusy(true);
+    try {
+      await enrollWalletBiometric(username ? `@${username}` : 'Relic Wallet', wallet.address);
+      setBiometricReady(true);
+    } catch (err) {
+      showError(err);
+    } finally {
+      setBioSetupBusy(false);
+    }
+  };
+
   const resetSettingsModalState = () => {
     setSettingsTab('menu');
-    setSettingsPw('');
+    setSettingsBioBusy(false);
     setSettingsSecretUnlocked(false);
     setCopiedSecret(false);
-    setCurPw('');
-    setNextPw('');
-    setNextPwConfirm('');
-    setPwChangeOk(false);
   };
 
   const openSettingsSheet = () => {
@@ -1083,8 +1089,9 @@ export function MobileWalletExperience() {
 
     try {
       const check = await verifyRelicOffline(p, {
-        expectedReceiver: wallet?.address || null,
+        expectedReceivers: wallet ? [wallet.address, wallet.vaultAddress] : null,
         minTtlSeconds: 0,
+        ignoreExpiry: Boolean(p.durableTxBase64),
       });
       if (!check.valid) {
         throw new Error(check.reason || 'Invalid Relic');
@@ -1423,6 +1430,44 @@ export function MobileWalletExperience() {
                   className={`w-full rounded-[18px] py-3.5 text-[14px] font-semibold disabled:opacity-40 ${ROCK_BTN}`}
                 >
                   {usernameBusy ? 'Saving...' : 'Continue to Wallet'}
+                </button>
+              </div>
+            ) : !biometricReady ? (
+              /* EXISTING-USER FINGERPRINT SETUP GATE */
+              <div
+                id="fingerprint-setup-gate"
+                className="flex flex-1 flex-col justify-between overflow-y-auto px-5 py-6"
+              >
+                <div>
+                  <header className="flex h-11 shrink-0 items-center justify-between">
+                    <div className="flex h-9 w-9 items-center justify-start">
+                      <RelicLogo className="h-8 w-8" />
+                    </div>
+                    <div className="text-[13.5px] font-semibold text-[#14100e]">Security</div>
+                    <div className="h-9 w-9" />
+                  </header>
+
+                  <div className="mt-12 text-center">
+                    <div className="mx-auto mb-5 flex h-18 w-18 items-center justify-center rounded-[22px] border border-white/85 bg-white/85 text-[#593a29]">
+                      <RelicFingerprintIcon className="h-9 w-9" />
+                    </div>
+                    <h2 className="text-[1.45rem] font-bold tracking-[-0.03em] text-[#14100e]">
+                      Set up fingerprint
+                    </h2>
+                    <p className="mt-2 text-[13px] leading-relaxed text-[#6b5e54]">
+                      Save your fingerprint to unlock your wallet and authorize transactions.
+                    </p>
+                  </div>
+                </div>
+
+                <button
+                  id="btn-gate-enable-biometric"
+                  type="button"
+                  disabled={bioSetupBusy}
+                  onClick={handleEnrollExistingBiometric}
+                  className={`w-full rounded-[18px] py-3.5 text-[14px] font-semibold disabled:opacity-40 ${ROCK_BTN}`}
+                >
+                  {bioSetupBusy ? 'Verifying...' : 'Enable Fingerprint'}
                 </button>
               </div>
             ) : (
@@ -2640,7 +2685,7 @@ export function MobileWalletExperience() {
                               type="button"
                               onClick={() => {
                                 setSettingsTab('menu');
-                                setSettingsPw('');
+                                setSettingsBioBusy(false);
                                 setSettingsSecretUnlocked(false);
                                 setCopiedSecret(false);
                               }}
@@ -2658,9 +2703,7 @@ export function MobileWalletExperience() {
                                 ? 'Recovery Phrase'
                                 : settingsTab === 'privateKey'
                                   ? 'Private Key'
-                                  : settingsTab === 'password'
-                                    ? 'Change Password'
-                                    : 'Switch Wallet'}
+                                  : 'Switch Wallet'}
                           </h3>
                         </div>
 
@@ -2708,7 +2751,7 @@ export function MobileWalletExperience() {
                             id="btn-settings-phrase"
                             type="button"
                             onClick={() => {
-                              setSettingsPw('');
+                              setSettingsBioBusy(false);
                               setSettingsSecretUnlocked(false);
                               setSettingsTab('phrase');
                             }}
@@ -2723,7 +2766,7 @@ export function MobileWalletExperience() {
                                   Show Recovery Phrase
                                 </div>
                                 <div className="text-[11px] text-[#7c6a5e]">
-                                  View 12-word phrase after confirming password
+                                  View 12-word phrase with fingerprint
                                 </div>
                               </div>
                             </div>
@@ -2734,7 +2777,7 @@ export function MobileWalletExperience() {
                             id="btn-settings-private-key"
                             type="button"
                             onClick={() => {
-                              setSettingsPw('');
+                              setSettingsBioBusy(false);
                               setSettingsSecretUnlocked(false);
                               setSettingsTab('privateKey');
                             }}
@@ -2749,40 +2792,31 @@ export function MobileWalletExperience() {
                                   Export Private Key
                                 </div>
                                 <div className="text-[11px] text-[#7c6a5e]">
-                                  Reveal Solana Base58 key after confirming password
+                                  Reveal Solana Base58 key with fingerprint
                                 </div>
                               </div>
                             </div>
                             <ChevronRight className="h-4 w-4 text-[#9a887a]" />
                           </button>
 
-                          <button
-                            id="btn-settings-password"
-                            type="button"
-                            onClick={() => {
-                              setCurPw('');
-                              setNextPw('');
-                              setNextPwConfirm('');
-                              setPwChangeOk(false);
-                              setSettingsTab('password');
-                            }}
-                            className="flex w-full items-center justify-between rounded-[16px] border border-[#f0e9df] bg-[#faf8f5] px-3.5 py-3 text-left"
-                          >
+                          <div className="flex w-full items-center justify-between rounded-[16px] border border-[#f0e9df] bg-[#faf8f5] px-3.5 py-3 text-left">
                             <div className="flex items-center gap-3">
-                              <div className="flex h-9 w-9 items-center justify-center rounded-[12px] border border-[#e6ded4] bg-white">
-                                <RelicPasscodeSolidIcon className="h-4.5 w-4.5" />
+                              <div className="flex h-9 w-9 items-center justify-center rounded-[12px] border border-[#e6ded4] bg-white text-[#593a29]">
+                                <RelicFingerprintIcon className="h-4.5 w-4.5" />
                               </div>
                               <div>
                                 <div className="text-[13px] font-semibold text-[#14100e]">
-                                  Change Password
+                                  Fingerprint Security
                                 </div>
                                 <div className="text-[11px] text-[#7c6a5e]">
-                                  Update your 8-character unlock password
+                                  Required to unlock and sign transactions
                                 </div>
                               </div>
                             </div>
-                            <ChevronRight className="h-4 w-4 text-[#9a887a]" />
-                          </button>
+                            <span className="rounded-full bg-[#eed8b8] px-2.5 py-0.5 text-[10.5px] font-semibold text-[#593a29]">
+                              {biometricReady ? 'Active' : 'Setup'}
+                            </span>
+                          </div>
 
                           <div className="grid grid-cols-2 gap-2 pt-2">
                             <button
@@ -2808,42 +2842,36 @@ export function MobileWalletExperience() {
                       {(settingsTab === 'phrase' || settingsTab === 'privateKey') && (
                         <div className="mt-4">
                           {!settingsSecretUnlocked ? (
-                            <div className="space-y-3 rounded-[18px] bg-[#faf8f5] p-4">
+                            <div className="space-y-3 rounded-[18px] bg-[#faf8f5] p-4 text-center">
+                              <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-[16px] border border-[#e6ded4] bg-white text-[#593a29]">
+                                <RelicFingerprintIcon className="h-6 w-6" />
+                              </div>
                               <p className="text-[12.5px] text-[#6b5e54]">
-                                Confirm your wallet password to view your{' '}
+                                Scan your fingerprint to view your{' '}
                                 {settingsTab === 'phrase' ? '12-word recovery phrase' : 'Solana private key'}.
                               </p>
-                              <input
-                                id="input-settings-confirm-pw"
-                                type="password"
-                                value={settingsPw}
-                                onChange={(e) => setSettingsPw(e.target.value)}
-                                onKeyDown={(e) => {
-                                  if (e.key === 'Enter') {
-                                    if (verifyWalletPassword(settingsPw)) {
+                              <button
+                                id="btn-settings-confirm-bio"
+                                type="button"
+                                disabled={settingsBioBusy}
+                                onClick={async () => {
+                                  setSettingsBioBusy(true);
+                                  try {
+                                    const ok = await verifyWalletBiometric();
+                                    if (ok) {
                                       setSettingsSecretUnlocked(true);
                                     } else {
-                                      showError('Incorrect password. Please try again.');
+                                      showError('Fingerprint did not match.');
                                     }
+                                  } catch (err) {
+                                    showError(err);
+                                  } finally {
+                                    setSettingsBioBusy(false);
                                   }
                                 }}
-                                placeholder="Enter password"
-                                autoComplete="current-password"
-                                className="w-full rounded-[12px] border border-[#e6ded4] bg-white px-3 py-2.5 text-[13.5px] outline-none focus:border-[#7a543e]"
-                              />
-                              <button
-                                id="btn-settings-confirm-pw"
-                                type="button"
-                                onClick={() => {
-                                  if (verifyWalletPassword(settingsPw)) {
-                                    setSettingsSecretUnlocked(true);
-                                  } else {
-                                    showError('Incorrect password. Please try again.');
-                                  }
-                                }}
-                                className={`w-full rounded-[14px] py-2.5 text-[13px] font-semibold ${ROCK_BTN}`}
+                                className={`w-full rounded-[14px] py-2.5 text-[13px] font-semibold disabled:opacity-50 ${ROCK_BTN}`}
                               >
-                                Confirm Password
+                                {settingsBioBusy ? 'Scanning...' : 'Verify Fingerprint'}
                               </button>
                             </div>
                           ) : settingsTab === 'phrase' ? (
@@ -2919,79 +2947,6 @@ export function MobileWalletExperience() {
                               </button>
                             </div>
                           )}
-                        </div>
-                      )}
-
-                      {settingsTab === 'password' && (
-                        <div className="mt-4 space-y-3 rounded-[18px] bg-[#faf8f5] p-4">
-                          {pwChangeOk && (
-                            <div className="rounded-xl bg-[#f3ede6] px-3 py-2 text-[12px] font-semibold text-[#593a29]">
-                              Password updated successfully.
-                            </div>
-                          )}
-                          <input
-                            id="input-change-cur-pw"
-                            type={showChangePw ? 'text' : 'password'}
-                            value={curPw}
-                            onChange={(e) => setCurPw(e.target.value)}
-                            placeholder="Current password"
-                            autoComplete="current-password"
-                            className="w-full rounded-[12px] border border-[#e6ded4] bg-white px-3 py-2.5 text-[13px] outline-none"
-                          />
-                          <div className="relative">
-                            <input
-                              id="input-change-new-pw"
-                              type={showChangePw ? 'text' : 'password'}
-                              value={nextPw}
-                              onChange={(e) => setNextPw(e.target.value)}
-                              placeholder="New password (8+ characters)"
-                              autoComplete="new-password"
-                              className="w-full rounded-[12px] border border-[#e6ded4] bg-white py-2.5 pl-3 pr-9 text-[13px] outline-none"
-                            />
-                            <button
-                              type="button"
-                              onClick={() => setShowChangePw((v) => !v)}
-                              className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[#7c6a5e]"
-                            >
-                              {showChangePw ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-                            </button>
-                          </div>
-                          <input
-                            id="input-change-confirm-pw"
-                            type={showChangePw ? 'text' : 'password'}
-                            value={nextPwConfirm}
-                            onChange={(e) => setNextPwConfirm(e.target.value)}
-                            placeholder="Confirm new password"
-                            autoComplete="new-password"
-                            className="w-full rounded-[12px] border border-[#e6ded4] bg-white px-3 py-2.5 text-[13px] outline-none"
-                          />
-                          <button
-                            id="btn-save-new-password"
-                            type="button"
-                            onClick={() => {
-                              if (!verifyWalletPassword(curPw)) {
-                                showError('Current password is incorrect.');
-                                return;
-                              }
-                              const check = validatePassword(nextPw);
-                              if (check) {
-                                showError(check);
-                                return;
-                              }
-                              if (nextPw !== nextPwConfirm) {
-                                showError('Entered passwords do not match.');
-                                return;
-                              }
-                              setWalletPassword(nextPw);
-                              setCurPw('');
-                              setNextPw('');
-                              setNextPwConfirm('');
-                              setPwChangeOk(true);
-                            }}
-                            className={`w-full rounded-[14px] py-2.5 text-[13px] font-semibold ${ROCK_BTN}`}
-                          >
-                            Save New Password
-                          </button>
                         </div>
                       )}
 

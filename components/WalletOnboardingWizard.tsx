@@ -7,16 +7,17 @@ import {
   type WalletRecord,
   commitCreatedWallet,
   createMnemonicDraft,
+  enrollWalletBiometric,
   getSavedPublicAddress,
-  hasPasswordSet,
+  hasBiometricSet,
+  hasLegacyPasswordOnly,
   importWalletSecret,
   normalizeUsername,
   restoreUsernameForAddress,
   saveAndRegisterUsername,
-  setWalletPassword,
+  unlockWalletWithBiometric,
   unlockWalletWithPassword,
   validateImportSecretInput,
-  validatePassword,
   validateUsername,
 } from '@/lib/wallet-storage';
 import { RelicLogo } from './RelicLogo';
@@ -27,6 +28,7 @@ import {
   RelicCopyIcon,
   RelicEyeClosedIcon,
   RelicEyeOpenIcon,
+  RelicFingerprintIcon,
   RelicKeySolidIcon,
   RelicLockIcon,
   RelicSeedPillIcon,
@@ -37,14 +39,15 @@ import { formatShortError } from '@/lib/error-toast';
 
 type WizardStep =
   | 'unlock'
+  | 'legacy-migrate'
   | 'welcome'
   | 'username'
-  | 'password'
+  | 'biometric'
   | 'phrase'
   | 'verify'
   | 'import-method'
   | 'import-form'
-  | 'import-password';
+  | 'import-biometric';
 
 type ImportMethod = 'phrase' | 'privateKey';
 
@@ -63,28 +66,25 @@ export function WalletOnboardingWizard({ onWalletReady, onError }: WalletOnboard
   const [savedAddress, setSavedAddress] = useState<string | null>(null);
   const [draft, setDraft] = useState<MnemonicDraft | null>(null);
 
-  // Unlock state
-  const [unlockPw, setUnlockPw] = useState('');
-  const [unlockShow, setUnlockShow] = useState(false);
+  // Unlock / migration state
+  const [legacyPw, setLegacyPw] = useState('');
+  const [legacyShow, setLegacyShow] = useState(false);
+  const [legacyWallet, setLegacyWallet] = useState<WalletRecord | null>(null);
+  const [bioBusy, setBioBusy] = useState(false);
 
   // Create state
   const [createUsername, setCreateUsername] = useState('');
-  const [createPw, setCreatePw] = useState('');
-  const [createPwConfirm, setCreatePwConfirm] = useState('');
-  const [showCreatePw, setShowCreatePw] = useState(false);
 
-  // Import state (Rabby-style: choose method -> enter only seed pills or private key -> set new password)
+  // Import state (Rabby-style: choose method -> enter seed pills or private key -> set fingerprint)
   const [importMethod, setImportMethod] = useState<ImportMethod>('phrase');
   const [seedWords, setSeedWords] = useState<string[]>(EMPTY_SEED_WORDS);
   const [importPkText, setImportPkText] = useState('');
   const [showSecretInput, setShowSecretInput] = useState(false);
   const [pendingImport, setPendingImport] = useState<{
     normalizedSecret: string;
+    address: string;
     method: ImportMethod;
   } | null>(null);
-  const [importPw, setImportPw] = useState('');
-  const [importPwConfirm, setImportPwConfirm] = useState('');
-  const [showImportPw, setShowImportPw] = useState(false);
   const seedInputRefs = useRef<Array<HTMLInputElement | null>>([]);
 
   // Phrase & verification state
@@ -96,9 +96,12 @@ export function WalletOnboardingWizard({ onWalletReady, onError }: WalletOnboard
 
   useEffect(() => {
     const savedAddr = getSavedPublicAddress();
-    if (savedAddr && hasPasswordSet()) {
+    if (savedAddr && hasBiometricSet()) {
       setSavedAddress(savedAddr);
       setStep('unlock');
+    } else if (savedAddr && hasLegacyPasswordOnly()) {
+      setSavedAddress(savedAddr);
+      setStep('legacy-migrate');
     } else {
       setSavedAddress(null);
       setStep('welcome');
@@ -111,9 +114,6 @@ export function WalletOnboardingWizard({ onWalletReady, onError }: WalletOnboard
 
   const startCreateFlow = () => {
     setCreateUsername('');
-    setCreatePw('');
-    setCreatePwConfirm('');
-    setShowCreatePw(false);
     setDraft(createMnemonicDraft());
     setPhraseRevealed(false);
     setCopiedPhrase(false);
@@ -127,9 +127,6 @@ export function WalletOnboardingWizard({ onWalletReady, onError }: WalletOnboard
     setImportPkText('');
     setShowSecretInput(false);
     setPendingImport(null);
-    setImportPw('');
-    setImportPwConfirm('');
-    setShowImportPw(false);
     setStep('import-method');
   };
 
@@ -180,7 +177,6 @@ export function WalletOnboardingWizard({ onWalletReady, onError }: WalletOnboard
       if (applyDistributedWords(cleaned, idx)) {
         return;
       }
-      // Single word followed by space: set clean word and advance to next pill
       const single = cleaned.toLowerCase().replace(/[^a-z]/g, '');
       const next = [...seedWords];
       next[idx] = single;
@@ -218,20 +214,20 @@ export function WalletOnboardingWizard({ onWalletReady, onError }: WalletOnboard
       // Allow offline setup
     }
     setCreateUsername(clean);
-    setStep('password');
+    setStep('biometric');
   };
 
-  const handlePasswordContinue = () => {
-    const err = validatePassword(createPw);
-    if (err) {
+  const handleCreateBiometricContinue = async () => {
+    if (!draft || bioBusy) return;
+    setBioBusy(true);
+    try {
+      await enrollWalletBiometric(`@${createUsername}`, draft.address);
+      setStep('phrase');
+    } catch (err) {
       onError(formatShortError(err));
-      return;
+    } finally {
+      setBioBusy(false);
     }
-    if (createPw !== createPwConfirm) {
-      onError('Entered passwords do not match.');
-      return;
-    }
-    setStep('phrase');
   };
 
   const handleVerifySubmit = async () => {
@@ -243,7 +239,6 @@ export function WalletOnboardingWizard({ onWalletReady, onError }: WalletOnboard
     }
     setSubmitting(true);
     try {
-      setWalletPassword(createPw);
       const committed = commitCreatedWallet(draft.mnemonic, draft.secretKeyBase58);
       const reg = await saveAndRegisterUsername(createUsername, committed.address, committed.mainKeypair);
       if (!reg.ok && reg.error) {
@@ -256,10 +251,25 @@ export function WalletOnboardingWizard({ onWalletReady, onError }: WalletOnboard
     }
   };
 
-  const handleUnlockSubmit = () => {
+  const handleBiometricUnlock = async () => {
+    if (bioBusy) return;
+    setBioBusy(true);
     try {
-      const unlocked = unlockWalletWithPassword(unlockPw);
+      const unlocked = await unlockWalletWithBiometric();
       onWalletReady(unlocked, 'unlocked');
+    } catch (err) {
+      onError(formatShortError(err));
+    } finally {
+      setBioBusy(false);
+    }
+  };
+
+  const handleLegacyPasswordMigrate = () => {
+    try {
+      const unlocked = unlockWalletWithPassword(legacyPw);
+      setLegacyWallet(unlocked);
+      setLegacyPw('');
+      setStep('import-biometric');
     } catch (err) {
       onError(formatShortError(err));
     }
@@ -278,33 +288,39 @@ export function WalletOnboardingWizard({ onWalletReady, onError }: WalletOnboard
       }
 
       const validated = validateImportSecretInput(secret, importMethod);
-      setPendingImport({ normalizedSecret: validated.normalizedSecret, method: importMethod });
-      setImportPw('');
-      setImportPwConfirm('');
-      setShowImportPw(false);
-      setStep('import-password');
+      setPendingImport({
+        normalizedSecret: validated.normalizedSecret,
+        address: validated.address,
+        method: importMethod,
+      });
+      setLegacyWallet(null);
+      setStep('import-biometric');
     } catch (err) {
       onError(formatShortError(err));
     }
   };
 
-  const handleImportPasswordSubmit = async () => {
-    if (submitting || !pendingImport) return;
-    const pwCheck = validatePassword(importPw);
-    if (pwCheck) {
-      onError(formatShortError(pwCheck));
-      return;
-    }
-    if (importPw !== importPwConfirm) {
-      onError('Entered passwords do not match.');
-      return;
-    }
-
+  const handleBiometricImportOpen = async () => {
+    if (submitting) return;
     setSubmitting(true);
     try {
+      if (legacyWallet) {
+        await enrollWalletBiometric('Relic Wallet', legacyWallet.address);
+        await restoreUsernameForAddress(legacyWallet.address);
+        onWalletReady(legacyWallet, 'unlocked');
+        return;
+      }
+
+      if (!pendingImport) return;
+      const restoredName = await restoreUsernameForAddress(pendingImport.address);
+      await enrollWalletBiometric(
+        restoredName ? `@${restoredName}` : 'Relic Wallet',
+        pendingImport.address
+      );
       const imported = importWalletSecret(pendingImport.normalizedSecret, pendingImport.method);
-      setWalletPassword(importPw);
-      await restoreUsernameForAddress(imported.address);
+      if (restoredName) {
+        await restoreUsernameForAddress(imported.address);
+      }
       onWalletReady(imported, 'imported');
     } catch (err) {
       onError(formatShortError(err));
@@ -314,7 +330,7 @@ export function WalletOnboardingWizard({ onWalletReady, onError }: WalletOnboard
   };
 
   const headerTitle =
-    step === 'unlock' || step === 'welcome'
+    step === 'unlock' || step === 'legacy-migrate' || step === 'welcome'
       ? 'Welcome'
       : step === 'import-method'
         ? 'Import Wallet'
@@ -322,22 +338,22 @@ export function WalletOnboardingWizard({ onWalletReady, onError }: WalletOnboard
           ? importMethod === 'phrase'
             ? 'Seed Phrase'
             : 'Private Key'
-          : step === 'import-password'
-            ? 'Set Password'
-            : `Step ${step === 'username' ? 1 : step === 'password' ? 2 : step === 'phrase' ? 3 : 4} of 4`;
+          : step === 'import-biometric'
+            ? 'Fingerprint'
+            : `Step ${step === 'username' ? 1 : step === 'biometric' ? 2 : step === 'phrase' ? 3 : 4} of 4`;
 
   const handleTopBack = () => {
     if (step === 'import-method' || step === 'username') setStep('welcome');
     else if (step === 'import-form') setStep('import-method');
-    else if (step === 'import-password') setStep('import-form');
-    else if (step === 'password') setStep('username');
-    else if (step === 'phrase') setStep('password');
+    else if (step === 'import-biometric') setStep(legacyWallet ? 'legacy-migrate' : 'import-form');
+    else if (step === 'biometric') setStep('username');
+    else if (step === 'phrase') setStep('biometric');
     else if (step === 'verify') setStep('phrase');
   };
 
   const topHeader = (
     <header className="flex h-11 shrink-0 items-center justify-between px-4 pt-4">
-      {step === 'unlock' || step === 'welcome' ? (
+      {step === 'unlock' || step === 'legacy-migrate' || step === 'welcome' ? (
         <Link
           href="/"
           aria-label="Back to overview"
@@ -382,44 +398,26 @@ export function WalletOnboardingWizard({ onWalletReady, onError }: WalletOnboard
               Welcome back
             </h2>
             <p className="mt-1.5 text-[13px] text-[#6b5e54]">
-              Enter your password to unlock your wallet.
+              Scan your fingerprint to unlock your wallet.
             </p>
           </div>
 
-          <div className="my-6 rounded-[24px] border border-white/85 bg-white/75 p-4 backdrop-blur-md">
-            <label className="block text-[11.5px] font-semibold text-[#6b5e54]">
-              Password
-              <div className="relative mt-2">
-                <input
-                  id="input-unlock-password"
-                  type={unlockShow ? 'text' : 'password'}
-                  value={unlockPw}
-                  onChange={(e) => setUnlockPw(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter') handleUnlockSubmit();
-                  }}
-                  placeholder="Enter 8+ character password"
-                  autoComplete="current-password"
-                  className="w-full rounded-[14px] border border-[#e6ded4] bg-white/95 py-3 pl-3.5 pr-10 text-[14px] text-[#14100e] outline-none focus:border-[#7a543e]"
-                />
-                <button
-                  type="button"
-                  aria-label={unlockShow ? 'Hide password' : 'Show password'}
-                  onClick={() => setUnlockShow((v) => !v)}
-                  className="absolute right-3 top-1/2 -translate-y-1/2 text-[#7c6a5e]"
-                >
-                  {unlockShow ? <RelicEyeClosedIcon className="h-4 w-4" /> : <RelicEyeOpenIcon className="h-4 w-4" />}
-                </button>
-              </div>
-            </label>
+          <div className="my-6 rounded-[24px] border border-white/85 bg-white/75 p-5 text-center backdrop-blur-md">
+            <div className="mx-auto mb-3.5 flex h-16 w-16 items-center justify-center rounded-[20px] border border-[#e6ded4] bg-[#faf8f5] text-[#593a29]">
+              <RelicFingerprintIcon className="h-8 w-8" />
+            </div>
+            <p className="text-[12px] text-[#6b5e54]">
+              Biometric verification keeps your Solana keys sealed on this phone.
+            </p>
 
             <button
-              id="btn-unlock-submit"
+              id="btn-unlock-biometric"
               type="button"
-              onClick={handleUnlockSubmit}
-              className={`mt-4 w-full rounded-[16px] py-3.5 text-[14px] font-semibold ${ROCK_BTN}`}
+              disabled={bioBusy}
+              onClick={handleBiometricUnlock}
+              className={`mt-4 w-full rounded-[16px] py-3.5 text-[14px] font-semibold disabled:opacity-50 ${ROCK_BTN}`}
             >
-              Unlock Wallet
+              {bioBusy ? 'Scanning...' : 'Unlock with Fingerprint'}
             </button>
           </div>
 
@@ -427,13 +425,81 @@ export function WalletOnboardingWizard({ onWalletReady, onError }: WalletOnboard
             <button
               id="btn-unlock-use-another"
               type="button"
+              onClick={() => setStep('welcome')}
+              className="text-[12px] font-semibold text-[#593a29] underline-offset-4 hover:underline"
+            >
+              Use another wallet
+            </button>
+          </div>
+        </div>
+      </>
+    );
+  }
+
+  if (step === 'legacy-migrate') {
+    return (
+      <>
+        {topHeader}
+        <div className="flex flex-1 flex-col justify-between overflow-y-auto px-5 py-7">
+          <div className="mt-6 text-center">
+            <div className="mx-auto mb-5 flex h-18 w-18 items-center justify-center rounded-[22px] border border-white/85 bg-white/80 p-3.5 backdrop-blur-md">
+              <RelicFingerprintIcon className="h-9 w-9 text-[#593a29]" />
+            </div>
+            <h2 className="text-[1.45rem] font-bold leading-tight tracking-[-0.03em] text-[#14100e]">
+              Switch to Fingerprint
+            </h2>
+            <p className="mt-1.5 text-[13px] text-[#6b5e54]">
+              Confirm your old password once to enable fingerprint unlock and signing.
+            </p>
+          </div>
+
+          <div className="my-6 rounded-[24px] border border-white/85 bg-white/75 p-4 backdrop-blur-md">
+            <label className="block text-[11.5px] font-semibold text-[#6b5e54]">
+              Previous password
+              <div className="relative mt-2">
+                <input
+                  id="input-unlock-password"
+                  type={legacyShow ? 'text' : 'password'}
+                  value={legacyPw}
+                  onChange={(e) => setLegacyPw(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') handleLegacyPasswordMigrate();
+                  }}
+                  placeholder="Enter previous password"
+                  autoComplete="current-password"
+                  className="w-full rounded-[14px] border border-[#e6ded4] bg-white/95 py-3 pl-3.5 pr-10 text-[14px] text-[#14100e] outline-none focus:border-[#7a543e]"
+                />
+                <button
+                  type="button"
+                  aria-label={legacyShow ? 'Hide password' : 'Show password'}
+                  onClick={() => setLegacyShow((v) => !v)}
+                  className="absolute right-3 top-1/2 -translate-y-1/2 text-[#7c6a5e]"
+                >
+                  {legacyShow ? <RelicEyeClosedIcon className="h-4 w-4" /> : <RelicEyeOpenIcon className="h-4 w-4" />}
+                </button>
+              </div>
+            </label>
+
+            <button
+              id="btn-unlock-submit"
+              type="button"
+              onClick={handleLegacyPasswordMigrate}
+              className={`mt-4 w-full rounded-[16px] py-3.5 text-[14px] font-semibold ${ROCK_BTN}`}
+            >
+              Continue to Fingerprint
+            </button>
+          </div>
+
+          <div className="text-center">
+            <button
+              type="button"
               onClick={() => {
-                setUnlockPw('');
+                setLegacyPw('');
                 setStep('welcome');
               }}
               className="text-[12px] font-semibold text-[#593a29] underline-offset-4 hover:underline"
             >
-              Forgot password or use another wallet
+              Use another wallet
             </button>
           </div>
         </div>
@@ -476,10 +542,10 @@ export function WalletOnboardingWizard({ onWalletReady, onError }: WalletOnboard
               I Already Have a Wallet
             </button>
 
-            {savedAddress && hasPasswordSet() && (
+            {savedAddress && (hasBiometricSet() || hasLegacyPasswordOnly()) && (
               <button
                 type="button"
-                onClick={() => setStep('unlock')}
+                onClick={() => setStep(hasBiometricSet() ? 'unlock' : 'legacy-migrate')}
                 className="w-full pt-2 text-center text-[12px] font-semibold text-[#593a29]"
               >
                 Back to unlock ({shortAddr})
@@ -677,72 +743,27 @@ export function WalletOnboardingWizard({ onWalletReady, onError }: WalletOnboard
     );
   }
 
-  if (step === 'import-password') {
-    const pwValid = importPw.length >= 8;
-    const pwMatch = pwValid && importPw === importPwConfirm;
-
+  if (step === 'import-biometric') {
     return (
       <>
         {topHeader}
         <div className="flex flex-1 flex-col justify-between overflow-y-auto px-5 py-4">
           <div>
             <h2 className="mt-2 text-[1.4rem] font-bold leading-tight tracking-[-0.03em] text-[#14100e]">
-              Set a wallet password
+              Set up fingerprint
             </h2>
             <p className="mt-1.5 text-[12.5px] leading-relaxed text-[#6b5e54]">
-              Create a new 8+ character password to protect this imported wallet on your device.
+              Save your fingerprint to protect this wallet and approve transactions.
             </p>
 
-            <div className="mt-4 space-y-3 rounded-[22px] border border-white/85 bg-white/75 p-4 backdrop-blur-md">
-              <label className="block text-[11.5px] font-semibold text-[#6b5e54]">
-                Password (at least 8 characters)
-                <div className="relative mt-1.5">
-                  <input
-                    id="input-import-password"
-                    type={showImportPw ? 'text' : 'password'}
-                    value={importPw}
-                    onChange={(e) => setImportPw(e.target.value)}
-                    placeholder="Minimum 8 characters"
-                    autoComplete="new-password"
-                    className="w-full rounded-[12px] border border-[#e6ded4] bg-white/95 py-2.5 pl-3 pr-9 text-[13.5px] text-[#14100e] outline-none focus:border-[#7a543e]"
-                  />
-                  <button
-                    type="button"
-                    aria-label={showImportPw ? 'Hide password' : 'Show password'}
-                    onClick={() => setShowImportPw((v) => !v)}
-                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[#7c6a5e]"
-                  >
-                    {showImportPw ? <RelicEyeClosedIcon className="h-4 w-4" /> : <RelicEyeOpenIcon className="h-4 w-4" />}
-                  </button>
-                </div>
-              </label>
-
-              <label className="block text-[11.5px] font-semibold text-[#6b5e54]">
-                Confirm password
-                <input
-                  id="input-import-password-confirm"
-                  type={showImportPw ? 'text' : 'password'}
-                  value={importPwConfirm}
-                  onChange={(e) => setImportPwConfirm(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter' && pwMatch) handleImportPasswordSubmit();
-                  }}
-                  placeholder="Re-enter password"
-                  autoComplete="new-password"
-                  className="mt-1.5 w-full rounded-[12px] border border-[#e6ded4] bg-white/95 px-3 py-2.5 text-[13.5px] text-[#14100e] outline-none focus:border-[#7a543e]"
-                />
-              </label>
-
-              <div className="flex items-center justify-between pt-0.5 text-[11px]">
-                <span className={pwValid ? 'font-semibold text-[#593a29]' : 'text-[#7c6a5e]'}>
-                  {pwValid ? '8+ characters ready' : `${importPw.length}/8 characters`}
-                </span>
-                {importPwConfirm.length > 0 && (
-                  <span className={pwMatch ? 'font-semibold text-[#593a29]' : 'text-[#a33b2e]'}>
-                    {pwMatch ? 'Passwords match' : 'Passwords do not match'}
-                  </span>
-                )}
+            <div className="mt-6 rounded-[24px] border border-white/85 bg-white/80 p-6 text-center backdrop-blur-md">
+              <div className="mx-auto mb-4 flex h-18 w-18 items-center justify-center rounded-[22px] border border-[#e6ded4] bg-[#faf8f5] text-[#593a29]">
+                <RelicFingerprintIcon className="h-9 w-9" />
               </div>
+              <div className="text-[14px] font-bold text-[#14100e]">Biometric Security</div>
+              <p className="mt-1 text-[12px] leading-relaxed text-[#6b5e54]">
+                Every transfer, lock, or Relic claim requires a matching fingerprint.
+              </p>
             </div>
           </div>
 
@@ -750,11 +771,11 @@ export function WalletOnboardingWizard({ onWalletReady, onError }: WalletOnboard
             <button
               id="btn-onboard-open-submit"
               type="button"
-              disabled={!pwValid || !pwMatch || submitting}
-              onClick={handleImportPasswordSubmit}
-              className={`w-full rounded-[18px] py-3.5 text-[14px] font-semibold disabled:opacity-40 ${ROCK_BTN}`}
+              disabled={submitting}
+              onClick={handleBiometricImportOpen}
+              className={`w-full rounded-[18px] py-3.5 text-[14px] font-semibold disabled:opacity-50 ${ROCK_BTN}`}
             >
-              {submitting ? 'Opening Wallet...' : 'Set Password & Open Wallet'}
+              {submitting ? 'Verifying Fingerprint...' : 'Enable Fingerprint & Open Wallet'}
             </button>
           </div>
         </div>
@@ -763,10 +784,8 @@ export function WalletOnboardingWizard({ onWalletReady, onError }: WalletOnboard
   }
 
   const stepIndex =
-    step === 'username' ? 1 : step === 'password' ? 2 : step === 'phrase' ? 3 : 4;
+    step === 'username' ? 1 : step === 'biometric' ? 2 : step === 'phrase' ? 3 : 4;
   const usernameValid = !validateUsername(createUsername);
-  const createPwValid = createPw.length >= 8;
-  const createPwMatch = createPwValid && createPw === createPwConfirm;
 
   return (
     <>
@@ -824,65 +843,24 @@ export function WalletOnboardingWizard({ onWalletReady, onError }: WalletOnboard
             </div>
           )}
 
-          {/* STEP 2: CREATE 8+ CHAR WALLET PASSWORD */}
-          {step === 'password' && (
+          {/* STEP 2: SET UP FINGERPRINT */}
+          {step === 'biometric' && (
             <div>
               <h2 className="text-[1.35rem] font-bold leading-tight tracking-[-0.03em] text-[#14100e]">
-                Create a password
+                Set up fingerprint
               </h2>
               <p className="mt-1.5 text-[12.5px] leading-relaxed text-[#6b5e54]">
-                You will use this password to unlock your wallet and view your secret phrase or private key in Settings.
+                Use your fingerprint to unlock your wallet, sign transactions, and reveal secret keys.
               </p>
 
-              <div className="mt-4 space-y-3 rounded-[22px] border border-white/85 bg-white/75 p-4 backdrop-blur-md">
-                <label className="block text-[11.5px] font-semibold text-[#6b5e54]">
-                  Password (at least 8 characters)
-                  <div className="relative mt-1.5">
-                    <input
-                      id="input-create-password"
-                      type={showCreatePw ? 'text' : 'password'}
-                      value={createPw}
-                      onChange={(e) => setCreatePw(e.target.value)}
-                      placeholder="Minimum 8 characters"
-                      autoComplete="new-password"
-                      className="w-full rounded-[12px] border border-[#e6ded4] bg-white/95 py-2.5 pl-3 pr-9 text-[13.5px] text-[#14100e] outline-none focus:border-[#7a543e]"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => setShowCreatePw((v) => !v)}
-                      className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[#7c6a5e]"
-                    >
-                      {showCreatePw ? <RelicEyeClosedIcon className="h-4 w-4" /> : <RelicEyeOpenIcon className="h-4 w-4" />}
-                    </button>
-                  </div>
-                </label>
-
-                <label className="block text-[11.5px] font-semibold text-[#6b5e54]">
-                  Confirm password
-                  <input
-                    id="input-create-password-confirm"
-                    type={showCreatePw ? 'text' : 'password'}
-                    value={createPwConfirm}
-                    onChange={(e) => setCreatePwConfirm(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter') handlePasswordContinue();
-                    }}
-                    placeholder="Re-enter password"
-                    autoComplete="new-password"
-                    className="mt-1.5 w-full rounded-[12px] border border-[#e6ded4] bg-white/95 px-3 py-2.5 text-[13.5px] text-[#14100e] outline-none focus:border-[#7a543e]"
-                  />
-                </label>
-
-                <div className="flex items-center justify-between pt-0.5 text-[11px]">
-                  <span className={createPwValid ? 'font-semibold text-[#593a29]' : 'text-[#7c6a5e]'}>
-                    {createPwValid ? '8+ characters met' : `${createPw.length}/8 characters`}
-                  </span>
-                  {createPwConfirm.length > 0 && (
-                    <span className={createPwMatch ? 'font-semibold text-[#593a29]' : 'text-[#a33b2e]'}>
-                      {createPwMatch ? 'Matches' : 'Does not match'}
-                    </span>
-                  )}
+              <div className="mt-5 rounded-[24px] border border-white/85 bg-white/80 p-6 text-center backdrop-blur-md">
+                <div className="mx-auto mb-4 flex h-18 w-18 items-center justify-center rounded-[22px] border border-[#e6ded4] bg-[#faf8f5] text-[#593a29]">
+                  <RelicFingerprintIcon className="h-9 w-9" />
                 </div>
+                <div className="text-[14px] font-bold text-[#14100e]">Hardware Fingerprint Lock</div>
+                <p className="mt-1 text-[12px] leading-relaxed text-[#6b5e54]">
+                  No passwords required. Only your verified biometric can authorize signing.
+                </p>
               </div>
             </div>
           )}
@@ -1036,15 +1014,15 @@ export function WalletOnboardingWizard({ onWalletReady, onError }: WalletOnboard
             </button>
           )}
 
-          {step === 'password' && (
+          {step === 'biometric' && (
             <button
-              id="btn-password-continue"
+              id="btn-biometric-continue"
               type="button"
-              disabled={!createPwValid || !createPwMatch}
-              onClick={handlePasswordContinue}
+              disabled={bioBusy}
+              onClick={handleCreateBiometricContinue}
               className={`w-full rounded-[18px] py-3.5 text-[14px] font-semibold disabled:opacity-40 ${ROCK_BTN}`}
             >
-              Continue
+              {bioBusy ? 'Scanning Fingerprint...' : 'Enable Fingerprint'}
             </button>
           )}
 

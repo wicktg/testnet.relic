@@ -3,6 +3,18 @@ export function formatShortError(input: unknown): string {
   const lower = raw.toLowerCase();
 
   if (!raw) return 'Something went wrong. Try again.';
+  if (lower.includes('fingerprint did not match') || lower.includes('biometric')) {
+    return 'Fingerprint did not match.';
+  }
+  if (lower.includes('requires https')) {
+    return 'Fingerprint requires HTTPS (userelic.xyz).';
+  }
+  if (lower.includes('fingerprint setup was cancelled')) {
+    return 'Fingerprint setup was cancelled.';
+  }
+  if (lower.includes('fingerprint')) {
+    return raw;
+  }
   if (lower.includes('incorrect password')) return 'Incorrect password. Please try again.';
   if (lower.includes('current password')) return 'Current password is incorrect.';
   if (lower.includes('at least 8')) return 'Use at least 8 characters.';

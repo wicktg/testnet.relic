@@ -571,7 +571,10 @@ export async function saveRelayedRelic(
   }
 
   const payload = body.payload as unknown as SolanaRelicPayload;
-  const check = await verifyRelicOffline(payload, { minTtlSeconds: 0 });
+  const check = await verifyRelicOffline(payload, {
+    minTtlSeconds: 0,
+    ignoreExpiry: Boolean(payload?.durableTxBase64),
+  });
   if (!check.valid) {
     return { ok: false, status: 403, error: check.reason || 'Invalid Relic signature.' };
   }

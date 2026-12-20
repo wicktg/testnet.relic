@@ -248,4 +248,12 @@ test('Mainnet cluster default, Ed25519 API auth verification, and SHA-256 tx/Rel
   });
   assert.equal(conf.confirmed, true);
   assert.equal(conf.slot, 483777999);
+
+  // Imported wallet can claim a valid durable Relic sent to it even past initial 24h timestamp
+  const importedClaimCheck = await verifyRelicOffline(payload, {
+    expectedReceivers: [BOB_KP.publicKey.toBase58(), alice.vaultAddress],
+    nowSeconds: 1_900_000_000,
+    ignoreExpiry: true,
+  });
+  assert.equal(importedClaimCheck.valid, true);
 });

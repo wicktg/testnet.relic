@@ -108,10 +108,12 @@ export function verifyRelicOffline(
   options?: {
     expectedNetwork?: string;
     expectedReceiver?: string | null;
+    expectedReceivers?: string[] | null;
     minTtlSeconds?: number;
     nowSeconds?: number;
     seenNonces?: Set<string> | null;
     recordSeen?: boolean;
+    ignoreExpiry?: boolean;
   }
 ): Promise<{
   valid: boolean;

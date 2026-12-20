@@ -54,15 +54,26 @@ export async function GET(req: NextRequest) {
 
   if (type === 'sync') {
     const addr = req.nextUrl.searchParams.get('address') || '';
+    const vault = req.nextUrl.searchParams.get('vault') || '';
     if (!addr || !isValidSolanaAddress(addr)) {
       return NextResponse.json({ error: 'Invalid Solana address.' }, { status: 400 });
     }
-    const [incoming, outgoing] = await Promise.all([
-      listRelics({ receiver: addr }),
-      listRelics({ sender: addr }),
-    ]);
+    const queries = [listRelics({ receiver: addr }), listRelics({ sender: addr })];
+    if (vault && isValidSolanaAddress(vault) && vault !== addr) {
+      queries.push(listRelics({ receiver: vault }));
+    }
+    const [incoming, outgoing, vaultIncoming] = await Promise.all(queries);
+
+    const combinedMap = new Map<string, RelayedRelic>();
+    for (const r of [...incoming.relics, ...(vaultIncoming?.relics || [])]) {
+      combinedMap.set(r.id, r);
+    }
+    const combinedIncoming = [...combinedMap.values()].sort(
+      (a, b) => (b.createdAt || 0) - (a.createdAt || 0)
+    );
+
     return NextResponse.json({
-      incoming: incoming.relics,
+      incoming: combinedIncoming,
       outgoingIds: outgoing.relics.map((r) => r.id),
       outgoing: outgoing.relics.map((r) => ({
         id: r.id,
@@ -75,7 +86,11 @@ export async function GET(req: NextRequest) {
         claimTx: r.claimTx,
         createdAt: r.createdAt,
       })),
-      lastRelicNumber: Math.max(incoming.lastRelicNumber, outgoing.lastRelicNumber),
+      lastRelicNumber: Math.max(
+        incoming.lastRelicNumber,
+        outgoing.lastRelicNumber,
+        vaultIncoming?.lastRelicNumber || 0
+      ),
       storageMode: getStorageBackendMode(),
     });
   }

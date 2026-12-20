@@ -17,6 +17,11 @@ import {
   signAuthMessage,
 } from '@shared/relic.mjs';
 import {
+  type StoredBiometricCredential,
+  enrollBiometricCredential,
+  verifyBiometricCredential,
+} from './biometrics';
+import {
   dbClearAll,
   dbDeleteKv,
   dbGetAll,
@@ -103,6 +108,8 @@ const KEYS = {
   sent: 'relic:sol:sent:v2',
   pwHash: 'relic:sol:pw_hash:v2',
   pwSalt: 'relic:sol:pw_salt:v2',
+  bioCred: 'relic:sol:bio_cred:v4',
+  bioWrapKey: 'relic:sol:bio_wrap:v4',
   vaultCipher: 'relic:sol:vault_cipher:v3',
   publicMeta: 'relic:sol:public_meta:v3',
   notifications: 'relic:sol:notifications:v2',
@@ -125,6 +132,27 @@ function deriveVaultBoxKey(pw: string, saltHex: string): Uint8Array {
     c: 40_000,
     dkLen: 32,
   });
+}
+
+function clearPerWalletLocalCache(): void {
+  const staleKeys = [
+    KEYS.inbox,
+    KEYS.sent,
+    KEYS.outbox,
+    KEYS.vaultNonce,
+    KEYS.cachedBalances,
+    KEYS.balanceHistory,
+    KEYS.recentRecipients,
+    KEYS.notifications,
+  ];
+  for (const k of staleKeys) {
+    localStorage.removeItem(k);
+    void dbDeleteKv(k);
+  }
+  void dbReplaceStore('inbox', []);
+  void dbReplaceStore('sent_relics', []);
+  void dbReplaceStore('outbox', []);
+  void dbReplaceStore('notifications', []);
 }
 
 function getSessionValue(sessKey: string, lsFallbackKey?: string): string | null {
@@ -354,7 +382,17 @@ export function importWalletSecret(
     if (!isValidMnemonicPhrase(trimmed)) {
       throw new Error('Enter a valid 12-word recovery phrase.');
     }
+    let prevAddress: string | null = null;
+    try {
+      const prevMeta = localStorage.getItem(KEYS.publicMeta);
+      if (prevMeta) prevAddress = (JSON.parse(prevMeta) as { address?: string }).address || null;
+    } catch {
+      // Ignore parse error
+    }
     const derived = deriveWalletsFromMnemonic(trimmed);
+    if (prevAddress && prevAddress !== derived.address) {
+      clearPerWalletLocalCache();
+    }
     syncUsernameForImportedAddress(derived.address);
     return commitCreatedWallet(derived.mnemonic, derived.secretKeyBase58);
   }
@@ -364,12 +402,33 @@ export function importWalletSecret(
       throw new Error('Enter a Solana Base58 private key.');
     }
   } else if (trimmed.includes(' ') && isValidMnemonicPhrase(trimmed)) {
+    let prevAddress: string | null = null;
+    try {
+      const prevMeta = localStorage.getItem(KEYS.publicMeta);
+      if (prevMeta) prevAddress = (JSON.parse(prevMeta) as { address?: string }).address || null;
+    } catch {
+      // Ignore parse error
+    }
     const derived = deriveWalletsFromMnemonic(trimmed);
+    if (prevAddress && prevAddress !== derived.address) {
+      clearPerWalletLocalCache();
+    }
     syncUsernameForImportedAddress(derived.address);
     return commitCreatedWallet(derived.mnemonic, derived.secretKeyBase58);
   }
 
+  let prevAddress: string | null = null;
+  try {
+    const prevMeta = localStorage.getItem(KEYS.publicMeta);
+    if (prevMeta) prevAddress = (JSON.parse(prevMeta) as { address?: string }).address || null;
+  } catch {
+    // Ignore parse error
+  }
+
   const derived = deriveWalletsFromSecretKey(trimmed);
+  if (prevAddress && prevAddress !== derived.address) {
+    clearPerWalletLocalCache();
+  }
   syncUsernameForImportedAddress(derived.address);
   const pubMeta = JSON.stringify({ address: derived.address, vaultAddress: derived.vaultAddress });
   localStorage.setItem(KEYS.publicMeta, pubMeta);
@@ -786,17 +845,33 @@ export async function flushRelicOutbox(): Promise<void> {
   );
 }
 
-export async function syncIncomingRelicsFromServer(myAddress: string): Promise<{
+export async function syncIncomingRelicsFromServer(
+  myAddress: string,
+  myVaultAddress?: string
+): Promise<{
   inbox: InboxEntry[];
   sent: SentEntry[];
   newlyArrived: InboxEntry[];
   newlyClaimedSent: SentEntry[];
   storageMode?: 'redis' | 'local-file' | 'ephemeral';
 }> {
-  const local = getInbox();
-  const localSent = getSentRelics();
+  const allowedTargets = new Set(
+    [myAddress, myVaultAddress].filter((a): a is string => Boolean(a))
+  );
+  const localRaw = getInbox();
+  const local = localRaw.filter((item) => {
+    const rec = item.payload?.relic?.receiver;
+    return Boolean(rec && allowedTargets.has(rec));
+  });
+  const localSent = getSentRelics().filter(
+    (s) => !s.payload?.relic?.sender || s.payload.relic.sender === myAddress
+  );
   try {
-    const res = await fetch(`/api/network?type=sync&address=${encodeURIComponent(myAddress)}`, {
+    const qs = new URLSearchParams({ type: 'sync', address: myAddress });
+    if (myVaultAddress && myVaultAddress !== myAddress) {
+      qs.set('vault', myVaultAddress);
+    }
+    const res = await fetch(`/api/network?${qs.toString()}`, {
       cache: 'no-store',
     });
     if (!res.ok) return { inbox: local, sent: localSent, newlyArrived: [], newlyClaimedSent: [] };
@@ -1183,6 +1258,111 @@ export function unlockWalletWithPassword(pw: string): WalletRecord {
   return saved;
 }
 
+export function getStoredBiometricCredential(): StoredBiometricCredential | null {
+  try {
+    const raw = localStorage.getItem(KEYS.bioCred);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as StoredBiometricCredential;
+    if (!parsed?.credentialId) return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+export function hasBiometricSet(): boolean {
+  return Boolean(getStoredBiometricCredential() && localStorage.getItem(KEYS.bioWrapKey));
+}
+
+export function hasLegacyPasswordOnly(): boolean {
+  return hasPasswordSet() && !hasBiometricSet();
+}
+
+export async function enrollWalletBiometric(
+  userLabel: string,
+  address: string
+): Promise<StoredBiometricCredential> {
+  const cred = await enrollBiometricCredential(userLabel, address);
+  const boxKeyBytes = nacl.randomBytes(32);
+  const boxKeyB58 = bs58.encode(boxKeyBytes);
+  const credJson = JSON.stringify(cred);
+
+  localStorage.setItem(KEYS.bioCred, credJson);
+  localStorage.setItem(KEYS.bioWrapKey, boxKeyB58);
+  void dbSetKv(KEYS.bioCred, credJson);
+  void dbSetKv(KEYS.bioWrapKey, boxKeyB58);
+
+  memoryActiveKeypairSecrets.boxKeyB58 = boxKeyB58;
+  try {
+    sessionStorage.setItem(SESSION_KEYS.boxKey, boxKeyB58);
+  } catch {
+    // Ignore sessionStorage error
+  }
+  sealVaultWithKeyBytes(boxKeyBytes);
+
+  // Clear legacy password records once biometric vault sealing is active
+  localStorage.removeItem(KEYS.pwHash);
+  localStorage.removeItem(KEYS.pwSalt);
+  void dbDeleteKv(KEYS.pwHash);
+  void dbDeleteKv(KEYS.pwSalt);
+
+  return cred;
+}
+
+export async function verifyWalletBiometric(): Promise<boolean> {
+  const stored = getStoredBiometricCredential();
+  if (!stored) {
+    throw new Error('Fingerprint not set up yet.');
+  }
+  return verifyBiometricCredential(stored);
+}
+
+export async function unlockWalletWithBiometric(): Promise<WalletRecord> {
+  await verifyWalletBiometric();
+
+  const boxKeyB58 = localStorage.getItem(KEYS.bioWrapKey);
+  if (!boxKeyB58) {
+    throw new Error('Fingerprint key missing. Re-import wallet.');
+  }
+  const boxKeyBytes = bs58.decode(boxKeyB58);
+
+  const cipherRaw = localStorage.getItem(KEYS.vaultCipher);
+  if (cipherRaw) {
+    try {
+      const parsed = JSON.parse(cipherRaw) as { nonce: string; box: string };
+      const openedBytes = nacl.secretbox.open(
+        bs58.decode(parsed.box),
+        bs58.decode(parsed.nonce),
+        boxKeyBytes
+      );
+      if (openedBytes) {
+        const secrets = JSON.parse(new TextDecoder().decode(openedBytes)) as {
+          secretKeyBase58: string;
+          mnemonic?: string | null;
+        };
+        setSessionSecrets(secrets.secretKeyBase58, secrets.mnemonic || undefined, boxKeyBytes);
+      }
+    } catch {
+      // Fallback below
+    }
+  } else {
+    const legacySk = localStorage.getItem(KEYS.secretKey);
+    const legacyMn = localStorage.getItem(KEYS.mnemonic) || undefined;
+    if (legacySk) {
+      setSessionSecrets(legacySk, legacyMn, boxKeyBytes);
+      sealVaultWithKeyBytes(boxKeyBytes);
+    }
+  }
+
+  const saved = getSavedWallet();
+  if (!saved) {
+    throw new Error('No saved wallet found on this device.');
+  }
+  localStorage.setItem(KEYS.walletOpened, '1');
+  void dbSetKv(KEYS.walletOpened, '1');
+  return saved;
+}
+
 export function resetAllWalletData(): void {
   memoryActiveKeypairSecrets = {};
   try {
@@ -1270,6 +1450,8 @@ export async function hydrateLocalDatabase(): Promise<{
       KEYS.relicCounter,
       KEYS.pwSalt,
       KEYS.pwHash,
+      KEYS.bioCred,
+      KEYS.bioWrapKey,
       KEYS.cachedBalances,
       KEYS.balanceHistory,
       KEYS.vaultNonce,
