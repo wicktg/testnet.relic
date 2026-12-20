@@ -514,3 +514,15 @@ export function RelicScamAlertIcon({ className = 'h-5 w-5' }: IconProps) {
     </svg>
   );
 }
+
+export function RelicSealedVaultEmblem({ className = 'h-7 w-7' }: IconProps) {
+  return (
+    <svg className={className} viewBox="0 0 32 32" fill="none" aria-hidden="true">
+      <rect x="2.5" y="2.5" width="27" height="27" rx="8.5" fill="#211814" stroke="#A67C60" strokeWidth="1.2" />
+      <path d="M16 7.5L22.6 12.2L21.2 21.8L16 25.2L10.8 21.8L9.4 12.2L16 7.5Z" fill="#593A29" />
+      <path d="M16 7.5L16.3 16.4L9.4 12.2L16 7.5Z" fill="#EED8B8" opacity="0.65" />
+      <circle cx="16" cy="16.2" r="2.2" fill="#FAF8F5" />
+      <path d="M16 17.6V20.6" stroke="#FAF8F5" strokeWidth="1.8" strokeLinecap="round" />
+    </svg>
+  );
+}
