@@ -856,7 +856,7 @@ export function MobileWalletExperience() {
           digestHash,
           nonceLabel: nonceCache?.durableNonceValue ? 'Durable Nonce' : 'Relic Nonce',
           nonceValue: nonceCache?.durableNonceValue || nonceBig.toString(),
-          feeText: '0 SOL · Signed Offline',
+          feeText: '0 SOL',
           simulationStatus: 'Ed25519 Offline Seal',
           expiryText: '24 hours',
           confirmLabel: 'Sign Relic',
