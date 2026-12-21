@@ -3,16 +3,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import {
-  ArrowLeft,
-  Check,
-  ChevronDown,
-  ChevronLeft,
-  ChevronRight,
-  Copy,
-  Trash2,
-  X,
-} from 'lucide-react';
-import {
   PublicKey,
   SystemProgram,
   Transaction,
@@ -113,7 +103,14 @@ import {
   ActivitySentStoneIcon,
   ActivityVaultStoneIcon,
   AssetSymbol,
+  RelicBackArrowIcon,
+  RelicBackspaceIcon,
   RelicBellSolidIcon,
+  RelicCheckIcon,
+  RelicChevronDownIcon,
+  RelicChevronForwardIcon,
+  RelicCloseIcon,
+  RelicCopyIcon,
   RelicCrystalNavIcon,
   RelicFingerprintIcon,
   RelicGearIcon,
@@ -123,6 +120,7 @@ import {
   RelicReceiveIcon,
   RelicSendIcon,
   RelicShieldSolidIcon,
+  RelicTrashIcon,
   RelicUnlockIcon,
   SolSymbol,
   UsernameVerifiedTick,
@@ -2215,13 +2213,13 @@ export function MobileWalletExperience() {
                             setCopiedAddr(true);
                             setTimeout(() => setCopiedAddr(false), 1200);
                           }}
-                          className="mt-2.5 inline-flex items-center gap-1.5 rounded-full bg-white/90 px-2.5 py-1 font-mono-code text-[11px] font-medium text-[#6b5e54]"
+                          className="mt-2 inline-flex items-center gap-1.5 font-mono-code text-[11px] font-medium text-[#6b5e54] transition hover:text-[#14100e]"
                         >
                           <span id="wallet-address">{shortAddr(wallet?.address || '')}</span>
                           {copiedAddr ? (
-                            <Check className="h-3 w-3 text-[#593a29]" />
+                            <RelicCheckIcon className="h-3 w-3 text-[#593a29]" />
                           ) : (
-                            <Copy className="h-3 w-3 text-[#7a543e]" />
+                            <RelicCopyIcon className="h-3 w-3 text-[#7a543e]" />
                           )}
                         </button>
                       </div>
@@ -2241,15 +2239,15 @@ export function MobileWalletExperience() {
                             strokeLinecap="round"
                           />
                         </svg>
-                        <span className="inline-flex items-center gap-1 text-[10.5px] font-semibold text-[#593a29]">
-                          <span>View Details</span>
-                          <ChevronRight className="h-3 w-3" />
+                        <span className="inline-flex items-center gap-0.5 text-[10.5px] font-semibold text-[#593a29]">
+                          <span>Details</span>
+                          <RelicChevronForwardIcon className="h-3 w-3" />
                         </span>
                       </div>
                     </div>
 
                     {/* 4-Button Action Row */}
-                    <div className="mt-4 grid grid-cols-4 items-center gap-2">
+                    <div className="mt-3.5 grid grid-cols-4 items-center gap-2">
                       <button
                         id="btn-home-send"
                         type="button"
@@ -2258,9 +2256,9 @@ export function MobileWalletExperience() {
                           setAmountPristine(true);
                           setScreen('send');
                         }}
-                        className="flex flex-col items-center justify-center gap-1.5 rounded-[20px] border border-white/85 bg-white/75 py-3 text-[12px] font-semibold text-[#14100e] backdrop-blur-md transition active:scale-[0.98]"
+                        className="flex flex-col items-center justify-center gap-1.5 rounded-[18px] border border-white/75 bg-white/65 py-2.5 text-[11.5px] font-semibold text-[#14100e] backdrop-blur-md transition active:scale-[0.98]"
                       >
-                        <RelicSendIcon className="h-5 w-5" />
+                        <RelicSendIcon className="h-4.5 w-4.5" />
                         <span>Send</span>
                       </button>
 
@@ -2271,9 +2269,9 @@ export function MobileWalletExperience() {
                           setLockTab('lock');
                           setScreen('lock');
                         }}
-                        className="flex flex-col items-center justify-center gap-1.5 rounded-[20px] border border-white/85 bg-white/75 py-3 text-[12px] font-semibold text-[#14100e] backdrop-blur-md transition active:scale-[0.98]"
+                        className="flex flex-col items-center justify-center gap-1.5 rounded-[18px] border border-white/75 bg-white/65 py-2.5 text-[11.5px] font-semibold text-[#14100e] backdrop-blur-md transition active:scale-[0.98]"
                       >
-                        <RelicLockIcon className="h-5 w-5" />
+                        <RelicLockIcon className="h-4.5 w-4.5" />
                         <span>Lock</span>
                       </button>
 
@@ -2281,9 +2279,9 @@ export function MobileWalletExperience() {
                         id="btn-home-receive"
                         type="button"
                         onClick={() => setScreen('receive')}
-                        className="flex flex-col items-center justify-center gap-1.5 rounded-[20px] border border-white/85 bg-white/75 py-3 text-[12px] font-semibold text-[#14100e] backdrop-blur-md transition active:scale-[0.98]"
+                        className="flex flex-col items-center justify-center gap-1.5 rounded-[18px] border border-white/75 bg-white/65 py-2.5 text-[11.5px] font-semibold text-[#14100e] backdrop-blur-md transition active:scale-[0.98]"
                       >
-                        <RelicReceiveIcon className="h-5 w-5" />
+                        <RelicReceiveIcon className="h-4.5 w-4.5" />
                         <span>Receive</span>
                       </button>
 
@@ -2297,9 +2295,9 @@ export function MobileWalletExperience() {
                           setScreen('relics');
                           void refreshLiveState();
                         }}
-                        className="relative flex flex-col items-center justify-center gap-1.5 rounded-[20px] border border-white/85 bg-white/75 py-3 text-[12px] font-semibold text-[#14100e] backdrop-blur-md transition active:scale-[0.98]"
+                        className="relative flex flex-col items-center justify-center gap-1.5 rounded-[18px] border border-white/75 bg-white/65 py-2.5 text-[11.5px] font-semibold text-[#14100e] backdrop-blur-md transition active:scale-[0.98]"
                       >
-                        <RelicCrystalNavIcon className="h-5 w-5" />
+                        <RelicCrystalNavIcon className="h-4.5 w-4.5" />
                         <span>Relics</span>
                         {pendingRelics.length > 0 && (
                           <span className="absolute right-2 top-2 flex h-4 min-w-4 items-center justify-center rounded-full bg-[#593a29] px-1 text-[9.5px] font-bold text-white">
@@ -2309,9 +2307,9 @@ export function MobileWalletExperience() {
                       </button>
                     </div>
 
-                    {/* Centered Overview Pill */}
-                    <div className="mt-5 flex justify-center">
-                      <span className="rounded-full border border-white/80 bg-white/75 px-3.5 py-0.5 text-[10.5px] font-semibold text-[#7c6a5e]">
+                    {/* Minimalist Activity Header */}
+                    <div className="mt-5 px-1">
+                      <span className="text-[11px] font-semibold uppercase tracking-wider text-[#7c6a5e]">
                         Recent Activity
                       </span>
                     </div>
@@ -2404,7 +2402,7 @@ export function MobileWalletExperience() {
                         onClick={() => setScreen('home')}
                         className="flex h-9 w-9 items-center justify-center rounded-full border border-white/80 bg-white/75 text-[#4a3022] backdrop-blur-md"
                       >
-                        <ChevronLeft className="h-4 w-4" />
+                        <RelicBackArrowIcon className="h-4 w-4" />
                       </button>
                       <span className="text-[14px] font-semibold text-[#14100e]">Balance</span>
                       <div className="flex h-9 w-9 items-center justify-end">
@@ -2426,8 +2424,8 @@ export function MobileWalletExperience() {
                         )}
                       </div>
                       <div className="mt-2 flex justify-center">
-                        <span className="inline-flex items-center gap-1 rounded-full bg-[#eed8b8] px-3 py-0.5 text-[11px] font-semibold text-[#5c3d2c]">
-                          <SolSymbol className="h-3 w-3" />
+                        <span className="inline-flex items-center gap-1 text-[11.5px] font-medium text-[#6b5e54]">
+                          <SolSymbol className="h-3 w-3 text-[#7a543e]" />
                           <span>{vaultSolText} locked offline</span>
                         </span>
                       </div>
@@ -2563,12 +2561,6 @@ export function MobileWalletExperience() {
                           </div>
                         ))}
                       </div>
-
-                      <div className="mt-2.5 flex justify-center">
-                        <span className="rounded-full bg-white/90 px-3.5 py-0.5 text-[10.5px] font-semibold text-[#52463e]">
-                          {isOnline ? 'Live Balance' : 'Offline Snapshot'}
-                        </span>
-                      </div>
                     </div>
 
                     <div className="mt-4 space-y-2.5">
@@ -2662,7 +2654,7 @@ export function MobileWalletExperience() {
                           onClick={() => setScreen('home')}
                           className="flex h-9 w-9 items-center justify-center rounded-full border border-white/80 bg-white/75 text-[#4a3022] backdrop-blur-md"
                         >
-                          <ChevronLeft className="h-4 w-4" />
+                          <RelicBackArrowIcon className="h-4 w-4" />
                         </button>
                         <span className="text-[14px] font-semibold text-[#14100e]">Send</span>
                         <div className="flex h-9 w-9 items-center justify-end">
@@ -2756,7 +2748,7 @@ export function MobileWalletExperience() {
                                     onClick={() => setShowRecipientDropdown((v) => !v)}
                                     className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-[#faf8f5] text-[#6b5e54]"
                                   >
-                                    <ChevronDown
+                                    <RelicChevronDownIcon
                                       className={`h-3.5 w-3.5 transition-transform ${
                                         showRecipientDropdown ? 'rotate-180' : ''
                                       }`}
@@ -2841,9 +2833,9 @@ export function MobileWalletExperience() {
                             key={k}
                             type="button"
                             onClick={() => handleKeypadPress(k)}
-                            className="rounded-[16px] border border-white/85 bg-white/75 py-3 text-[19px] font-semibold tabular-nums text-[#14100e] backdrop-blur-md transition active:scale-95 active:bg-white"
+                            className="flex items-center justify-center rounded-[16px] border border-white/85 bg-white/75 py-3 text-[19px] font-semibold tabular-nums text-[#14100e] backdrop-blur-md transition active:scale-95 active:bg-white"
                           >
-                            {k === 'back' ? '⌫' : k}
+                            {k === 'back' ? <RelicBackspaceIcon className="h-5 w-5 text-[#4a3022]" /> : k}
                           </button>
                         ))}
                       </div>
@@ -2877,12 +2869,14 @@ export function MobileWalletExperience() {
                           className={`flex h-10 w-10 items-center justify-center rounded-[14px] ${ROCK_BTN}`}
                           style={{ transform: `translateX(${swipeProgress}px)` }}
                         >
-                          <Check className="h-4 w-4" />
+                          <RelicCheckIcon className="h-4 w-4" />
                         </span>
                         <span className="text-[13px] font-semibold text-[#14100e]">
                           {sendBusy ? 'Sending...' : 'Swipe or Tap to Send'}
                         </span>
-                        <span className="pr-3 text-[11px] font-semibold text-[#7c6a5e]">&gt;&gt;&gt;</span>
+                        <span className="pr-3 text-[#7c6a5e]">
+                          <RelicChevronForwardIcon className="h-3.5 w-3.5" />
+                        </span>
                       </div>
                     </div>
                   </div>
@@ -2900,7 +2894,7 @@ export function MobileWalletExperience() {
                           onClick={() => setScreen('home')}
                           className="flex h-9 w-9 items-center justify-center rounded-full border border-white/80 bg-white/75 text-[#4a3022] backdrop-blur-md"
                         >
-                          <ChevronLeft className="h-4 w-4" />
+                          <RelicBackArrowIcon className="h-4 w-4" />
                         </button>
                         <span className="text-[14px] font-semibold text-[#14100e]">Offline Vault</span>
                         <div className="flex h-9 w-9 items-center justify-end">
@@ -3111,9 +3105,11 @@ export function MobileWalletExperience() {
                       )}
                     </div>
 
-                    <div className="pt-3 text-center text-[11px] text-[#7c6a5e]">
-                      {isOnline ? `Connected to ${NETWORK_LABEL}` : 'Go online to move funds'}
-                    </div>
+                    {!isOnline && (
+                      <div className="pt-3 text-center text-[11px] text-[#7c6a5e]">
+                        Offline · Go online to move funds
+                      </div>
+                    )}
                   </div>
                 )}
 
@@ -3129,7 +3125,7 @@ export function MobileWalletExperience() {
                           onClick={() => setScreen('home')}
                           className="flex h-9 w-9 items-center justify-center rounded-full border border-white/80 bg-white/75 text-[#4a3022] backdrop-blur-md"
                         >
-                          <ChevronLeft className="h-4 w-4" />
+                          <RelicBackArrowIcon className="h-4 w-4" />
                         </button>
                         <span className="text-[14px] font-semibold text-[#14100e]">Receive</span>
                         <div className="flex h-9 w-9 items-center justify-end">
@@ -3138,7 +3134,7 @@ export function MobileWalletExperience() {
                       </header>
 
                       <div className="mt-6 overflow-hidden rounded-[28px] border border-white/85 bg-white/80 backdrop-blur-xl">
-                        <div className="flex items-center justify-between border-b border-[#ede5dc] bg-gradient-to-r from-[#f7efe6] via-[#fbf7f2] to-[#eef2f5] px-5 py-4">
+                        <div className="flex items-center border-b border-[#ede5dc] bg-gradient-to-r from-[#f7efe6] via-[#fbf7f2] to-[#eef2f5] px-5 py-4">
                           <div className="flex items-center gap-2.5">
                             <div className="flex h-9 w-9 items-center justify-center rounded-[12px] border border-white/90 bg-white/85 p-2 text-[#593a29]">
                               <SolSymbol className="h-full w-full" />
@@ -3147,9 +3143,6 @@ export function MobileWalletExperience() {
                               <div className="text-[13px] font-bold text-[#14100e]">@{username}</div>
                             </div>
                           </div>
-                          <span className="rounded-full bg-[#eed8b8] px-2.5 py-0.5 text-[10px] font-semibold text-[#5c3d2c]">
-                            Copy &amp; Share
-                          </span>
                         </div>
 
                         <div className="p-5 text-center">
@@ -3184,15 +3177,11 @@ export function MobileWalletExperience() {
                             }}
                             className={`mt-4 inline-flex w-full items-center justify-center gap-2 rounded-[16px] py-3 text-[13px] font-semibold ${ROCK_BTN}`}
                           >
-                            {copiedAddr ? <Check className="h-4 w-4" /> : <Copy className="h-4 w-4" />}
+                            {copiedAddr ? <RelicCheckIcon className="h-4 w-4" /> : <RelicCopyIcon className="h-4 w-4" />}
                             <span>{copiedAddr ? 'Address Copied' : 'Copy Address'}</span>
                           </button>
                         </div>
                       </div>
-                    </div>
-
-                    <div className="pt-3 text-center text-[11px] text-[#7c6a5e]">
-                      Supports SOL on {NETWORK_LABEL}
                     </div>
                   </div>
                 )}
@@ -3217,7 +3206,7 @@ export function MobileWalletExperience() {
                           }}
                           className="flex h-9 w-9 items-center justify-center rounded-full border border-white/80 bg-white/75 text-[#4a3022] backdrop-blur-md"
                         >
-                          <ChevronLeft className="h-4 w-4" />
+                          <RelicBackArrowIcon className="h-4 w-4" />
                         </button>
                         <span className="text-[14px] font-semibold text-[#14100e]">Relics</span>
                         <div className="flex h-9 w-9 items-center justify-end">
@@ -3227,7 +3216,7 @@ export function MobileWalletExperience() {
 
                       {activeRelicIndex !== null && inbox[activeRelicIndex] ? (
                         <div className="mt-6 flex flex-col items-center rounded-[28px] border border-white/85 bg-white/75 px-5 py-8 text-center backdrop-blur-xl">
-                          <span className="rounded-full bg-[#eed8b8] px-3.5 py-1 text-[11.5px] font-bold text-[#5c3d2c]">
+                          <span className="text-[12.5px] font-semibold tracking-wide text-[#593a29]">
                             {inbox[activeRelicIndex].relicName}
                           </span>
 
@@ -3337,13 +3326,12 @@ export function MobileWalletExperience() {
                                   </div>
                                 </div>
                                 <span
-                                  className={`rounded-full px-3 py-1 text-[11px] font-semibold ${
-                                    entry.nonceSpent
-                                      ? 'bg-[#f4e8e6] text-[#9b3d2e]'
-                                      : 'bg-[#eed8b8] text-[#5c3d2c]'
+                                  className={`inline-flex items-center gap-1 text-[12px] font-semibold ${
+                                    entry.nonceSpent ? 'text-[#9b3d2e]' : 'text-[#593a29]'
                                   }`}
                                 >
-                                  {entry.nonceSpent ? 'Unavailable' : 'Open'}
+                                  <span>{entry.nonceSpent ? 'Unavailable' : 'Open'}</span>
+                                  {!entry.nonceSpent && <RelicChevronForwardIcon className="h-3.5 w-3.5" />}
                                 </span>
                               </button>
                             );
@@ -3369,9 +3357,9 @@ export function MobileWalletExperience() {
                               id="btn-clear-notifications"
                               type="button"
                               onClick={() => setNotifications(clearNotifications())}
-                              className="inline-flex items-center gap-1 rounded-full bg-[#faf8f5] px-2.5 py-1 text-[11px] font-semibold text-[#7c6a5e]"
+                              className="inline-flex items-center gap-1 px-1.5 py-1 text-[11.5px] font-semibold text-[#7c6a5e] transition hover:text-[#14100e]"
                             >
-                              <Trash2 className="h-3 w-3" />
+                              <RelicTrashIcon className="h-3.5 w-3.5" />
                               Clear
                             </button>
                           )}
@@ -3379,9 +3367,9 @@ export function MobileWalletExperience() {
                             id="btn-close-notifications"
                             type="button"
                             onClick={() => setShowNotificationsSheet(false)}
-                            className="flex h-8 w-8 items-center justify-center rounded-full bg-[#faf8f5]"
+                            className="flex h-8 w-8 items-center justify-center rounded-full bg-[#faf8f5] text-[#4a3022]"
                           >
-                            <X className="h-4 w-4" />
+                            <RelicCloseIcon className="h-3.5 w-3.5" />
                           </button>
                         </div>
                       </div>
@@ -3453,7 +3441,7 @@ export function MobileWalletExperience() {
                               }}
                               className="flex h-8 w-8 items-center justify-center rounded-full bg-[#faf8f5] text-[#4a3022]"
                             >
-                              <ArrowLeft className="h-4 w-4" />
+                              <RelicBackArrowIcon className="h-4 w-4" />
                             </button>
                           ) : (
                             <RelicGearIcon className="h-4.5 w-4.5" />
@@ -3476,9 +3464,9 @@ export function MobileWalletExperience() {
                             setShowSettingsSheet(false);
                             resetSettingsModalState();
                           }}
-                          className="flex h-8 w-8 items-center justify-center rounded-full bg-[#faf8f5]"
+                          className="flex h-8 w-8 items-center justify-center rounded-full bg-[#faf8f5] text-[#4a3022]"
                         >
-                          <X className="h-4 w-4" />
+                          <RelicCloseIcon className="h-3.5 w-3.5" />
                         </button>
                       </div>
 
@@ -3502,9 +3490,9 @@ export function MobileWalletExperience() {
                                 setCopiedAddr(true);
                                 setTimeout(() => setCopiedAddr(false), 1200);
                               }}
-                              className="inline-flex items-center gap-1 rounded-full border border-[#e6ded4] bg-white px-3 py-1.5 text-[11px] font-semibold text-[#593a29]"
+                              className="inline-flex items-center gap-1 px-2 py-1 text-[11.5px] font-semibold text-[#593a29]"
                             >
-                              {copiedAddr ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
+                              {copiedAddr ? <RelicCheckIcon className="h-3 w-3" /> : <RelicCopyIcon className="h-3 w-3" />}
                               {copiedAddr ? 'Copied' : 'Copy'}
                             </button>
                           </div>
@@ -3532,7 +3520,7 @@ export function MobileWalletExperience() {
                                 </div>
                               </div>
                             </div>
-                            <ChevronRight className="h-4 w-4 text-[#9a887a]" />
+                            <RelicChevronForwardIcon className="h-4 w-4 text-[#9a887a]" />
                           </button>
 
                           <button
@@ -3558,7 +3546,7 @@ export function MobileWalletExperience() {
                                 </div>
                               </div>
                             </div>
-                            <ChevronRight className="h-4 w-4 text-[#9a887a]" />
+                            <RelicChevronForwardIcon className="h-4 w-4 text-[#9a887a]" />
                           </button>
 
                           <div className="flex w-full items-center justify-between rounded-[16px] border border-[#f0e9df] bg-[#faf8f5] px-3.5 py-3 text-left">
@@ -3575,7 +3563,7 @@ export function MobileWalletExperience() {
                                 </div>
                               </div>
                             </div>
-                            <span className="rounded-full bg-[#eed8b8] px-2.5 py-0.5 text-[10.5px] font-semibold text-[#593a29]">
+                            <span className="text-[11.5px] font-semibold text-[#593a29]">
                               {biometricReady ? 'Active' : 'Setup'}
                             </span>
                           </div>
@@ -3667,7 +3655,7 @@ export function MobileWalletExperience() {
                                     }}
                                     className="flex w-full items-center justify-center gap-2 rounded-[14px] border border-[#e6ded4] bg-[#faf8f5] py-2.5 text-[12.5px] font-semibold text-[#4a3022]"
                                   >
-                                    <Copy className="h-3.5 w-3.5" />
+                                    <RelicCopyIcon className="h-3.5 w-3.5" />
                                     {copiedSecret ? 'Copied Phrase' : 'Copy 12-Word Phrase'}
                                   </button>
                                 </>
@@ -3704,7 +3692,7 @@ export function MobileWalletExperience() {
                                 }}
                                 className="flex w-full items-center justify-center gap-2 rounded-[14px] border border-[#e6ded4] bg-[#faf8f5] py-2.5 text-[12.5px] font-semibold text-[#4a3022]"
                               >
-                                <Copy className="h-3.5 w-3.5" />
+                                <RelicCopyIcon className="h-3.5 w-3.5" />
                                 {copiedSecret ? 'Copied Private Key' : 'Copy Private Key'}
                               </button>
                             </div>

@@ -281,6 +281,63 @@ export function RelicChevronRightIcon({ className = 'h-4.5 w-4.5' }: IconProps) 
   );
 }
 
+export function RelicChevronForwardIcon({ className = 'h-3.5 w-3.5' }: IconProps) {
+  return (
+    <svg className={className} viewBox="0 0 20 20" fill="none" aria-hidden="true">
+      <path
+        d="M7.6 4.8L13 10L7.6 15.2"
+        stroke="currentColor"
+        strokeWidth="2.2"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+}
+
+export function RelicChevronDownIcon({ className = 'h-3.5 w-3.5' }: IconProps) {
+  return (
+    <svg className={className} viewBox="0 0 20 20" fill="none" aria-hidden="true">
+      <path
+        d="M5.2 7.6L10 12.6L14.8 7.6"
+        stroke="currentColor"
+        strokeWidth="2.1"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+}
+
+export function RelicTrashIcon({ className = 'h-3.5 w-3.5' }: IconProps) {
+  return (
+    <svg className={className} viewBox="0 0 20 20" fill="none" aria-hidden="true">
+      <path d="M4.2 5.8H15.8" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" />
+      <path d="M7.6 5.8V4.2C7.6 3.5 8.1 3 8.8 3H11.2C11.9 3 12.4 3.5 12.4 4.2V5.8" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
+      <path
+        d="M5.6 5.8L6.4 15.2C6.5 16.2 7.3 17 8.3 17H11.7C12.7 17 13.5 16.2 13.6 15.2L14.4 5.8"
+        stroke="currentColor"
+        strokeWidth="1.8"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+}
+
+export function RelicBackspaceIcon({ className = 'h-5 w-5' }: IconProps) {
+  return (
+    <svg className={className} viewBox="0 0 24 24" fill="none" aria-hidden="true">
+      <path
+        d="M9.4 6.2H18.5C19.6 6.2 20.5 7.1 20.5 8.2V15.8C20.5 16.9 19.6 17.8 18.5 17.8H9.4C8.7 17.8 8.1 17.5 7.7 17L3.8 12L7.7 7C8.1 6.5 8.7 6.2 9.4 6.2Z"
+        stroke="currentColor"
+        strokeWidth="1.9"
+        strokeLinejoin="round"
+      />
+      <path d="M12.2 10L16 14M16 10L12.2 14" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" />
+    </svg>
+  );
+}
+
 export function RelicEyeOpenIcon({ className = 'h-4 w-4' }: IconProps) {
   return (
     <svg className={className} viewBox="0 0 20 20" fill="none" aria-hidden="true">
