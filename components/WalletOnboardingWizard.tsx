@@ -374,7 +374,9 @@ export function WalletOnboardingWizard({ onWalletReady, onError }: WalletOnboard
       )}
       <span className="text-[13.5px] font-semibold text-[#52463e]">{headerTitle}</span>
       <div className="flex h-9 w-9 items-center justify-center">
-        {step !== 'welcome' && <RelicLogo className="h-8 w-8" />}
+        {step !== 'welcome' && step !== 'unlock' && step !== 'legacy-migrate' && (
+          <RelicLogo className="h-8 w-8" />
+        )}
       </div>
     </header>
   );
@@ -383,53 +385,40 @@ export function WalletOnboardingWizard({ onWalletReady, onError }: WalletOnboard
     return (
       <>
         {topHeader}
-        <div className="flex flex-1 flex-col justify-between overflow-y-auto px-5 py-7">
-          <div className="mt-6 text-center">
-            <div className="mx-auto mb-5 flex h-18 w-18 items-center justify-center rounded-[22px] border border-white/85 bg-white/80 p-3.5 backdrop-blur-md">
-              <RelicLogo className="h-full w-full" />
+        <div className="flex flex-1 flex-col justify-between overflow-y-auto px-5 py-8">
+          <div className="my-auto text-center">
+            <div className="mx-auto mb-5 flex h-16 w-16 items-center justify-center rounded-[20px] border border-white/85 bg-white/80 text-[#593a29] backdrop-blur-md">
+              <RelicFingerprintIcon className="h-8 w-8" />
             </div>
-            {shortAddr && (
-              <span className="inline-flex items-center gap-1.5 rounded-full bg-white/80 px-3 py-1 font-mono-code text-[11px] font-semibold text-[#593a29]">
-                <RelicLockIcon className="h-3.5 w-3.5" />
-                {shortAddr}
-              </span>
-            )}
-            <h2 className="mt-3.5 text-[1.55rem] font-bold leading-tight tracking-[-0.03em] text-[#14100e]">
+            <h2 className="text-[1.6rem] font-bold leading-tight tracking-[-0.03em] text-[#14100e]">
               Welcome back
             </h2>
             <p className="mt-1.5 text-[13px] text-[#6b5e54]">
-              Scan your fingerprint to unlock your wallet.
+              Scan your fingerprint to unlock.
             </p>
           </div>
 
-          <div className="my-6 rounded-[24px] border border-white/85 bg-white/75 p-5 text-center backdrop-blur-md">
-            <div className="mx-auto mb-3.5 flex h-16 w-16 items-center justify-center rounded-[20px] border border-[#e6ded4] bg-[#faf8f5] text-[#593a29]">
-              <RelicFingerprintIcon className="h-8 w-8" />
-            </div>
-            <p className="text-[12px] text-[#6b5e54]">
-              Biometric verification keeps your Solana keys sealed on this phone.
-            </p>
-
+          <div className="space-y-3">
             <button
               id="btn-unlock-biometric"
               type="button"
               disabled={bioBusy}
               onClick={handleBiometricUnlock}
-              className={`mt-4 w-full rounded-[16px] py-3.5 text-[14px] font-semibold disabled:opacity-50 ${ROCK_BTN}`}
+              className={`w-full rounded-[18px] py-3.5 text-[14px] font-semibold disabled:opacity-50 ${ROCK_BTN}`}
             >
               {bioBusy ? 'Scanning...' : 'Unlock with Fingerprint'}
             </button>
-          </div>
 
-          <div className="text-center">
-            <button
-              id="btn-unlock-use-another"
-              type="button"
-              onClick={() => setStep('welcome')}
-              className="text-[12px] font-semibold text-[#593a29] underline-offset-4 hover:underline"
-            >
-              Use another wallet
-            </button>
+            <div className="text-center">
+              <button
+                id="btn-unlock-use-another"
+                type="button"
+                onClick={() => setStep('welcome')}
+                className="text-[12px] font-medium text-[#6b5e54] underline-offset-4 hover:text-[#14100e] hover:underline"
+              >
+                Use another wallet
+              </button>
+            </div>
           </div>
         </div>
       </>
