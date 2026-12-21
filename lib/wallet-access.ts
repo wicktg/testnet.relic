@@ -1,10 +1,9 @@
-const DEFAULT_WALLET_COMING_SOON = true;
+const DEFAULT_WALLET_COMING_SOON = false;
 
 /**
  * Controls whether clicking "Open Wallet" / "Open Mobile Wallet" on the website
  * shows a lightweight "Coming soon" popup notification instead of navigating to /wallet.
- * Flip DEFAULT_WALLET_COMING_SOON to false (or set NEXT_PUBLIC_WALLET_COMING_SOON=false)
- * to reopen wallet navigation anytime with zero impact to vaults or database.
+ * Set NEXT_PUBLIC_WALLET_COMING_SOON=true to temporarily show the popup.
  */
 export function isWalletComingSoonOnly(): boolean {
   const envVal = process.env.NEXT_PUBLIC_WALLET_COMING_SOON;

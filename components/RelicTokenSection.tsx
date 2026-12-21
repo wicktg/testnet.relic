@@ -1,12 +1,21 @@
+'use client';
+
+import { useState } from 'react';
+import { copyTextSafe } from '@/lib/clipboard';
 import {
   RelicAirdropRewardIcon,
   RelicBurnFlameIcon,
+  RelicCheckIcon,
+  RelicCopyIcon,
   RelicFairLaunchIcon,
-  RelicScamAlertIcon,
   RelicTokenCoinIcon,
 } from './RelicBrandIcons';
 
+const OFFICIAL_RELIC_CA = 'DMjKaZVcGQsnvwvTL3X6uVSuA2YAbSwtC6Je6kEvpump';
+
 export function RelicTokenSection() {
+  const [copiedCa, setCopiedCa] = useState(false);
+  const hasCa = OFFICIAL_RELIC_CA.trim().length > 0;
   return (
     <section id="token" className="mx-auto max-w-6xl px-4 py-14 sm:px-6 md:py-20">
       {/* Top Monolith Hero Banner */}
@@ -39,12 +48,48 @@ export function RelicTokenSection() {
         <div className="relative z-10 mx-auto max-w-[540px]">
           <h2 className="text-[2.45rem] font-semibold leading-[1.04] tracking-[-0.038em] sm:text-[3.6rem]">
             $RELIC{' '}
-            <span className="block text-[#c5b3a6]">is coming soon</span>
+            <span className="block text-[#c5b3a6]">is live</span>
           </h2>
 
           <p className="mx-auto mt-4 max-w-[460px] text-[14.5px] leading-relaxed text-[#ddd1c7]">
             Built to grow alongside Relic on Solana with clean supply mechanics, fee buybacks and burns, and ongoing rewards for everyday wallet users.
           </p>
+
+          {/* Ready Contract Address Field */}
+          <div className="mx-auto mt-6 flex max-w-[460px] items-center gap-2.5 rounded-[16px] border border-white/15 bg-[#1b1512]/80 px-3.5 py-2.5 text-left backdrop-blur-xl">
+            <span className="shrink-0 font-mono-code text-[11px] font-semibold uppercase tracking-wider text-[#c5b3a6]">
+              CA
+            </span>
+            <input
+              id="token-ca-field"
+              type="text"
+              readOnly
+              value={OFFICIAL_RELIC_CA}
+              placeholder="So111111111111111111111111111111111111pump"
+              aria-label="Official $RELIC contract address"
+              className="min-w-0 flex-1 bg-transparent font-mono-code text-[12px] text-[#faf8f5] outline-none placeholder:text-[#8d7d71]"
+            />
+            <button
+              type="button"
+              disabled={!hasCa}
+              onClick={async () => {
+                if (!hasCa) return;
+                const ok = await copyTextSafe(OFFICIAL_RELIC_CA);
+                if (!ok) return;
+                setCopiedCa(true);
+                setTimeout(() => setCopiedCa(false), 1400);
+              }}
+              aria-label="Copy contract address"
+              className="inline-flex shrink-0 items-center gap-1 rounded-[10px] border border-white/12 bg-white/[0.06] px-2.5 py-1.5 font-mono-code text-[11px] font-medium text-[#eed8b8] transition hover:bg-white/12 disabled:cursor-not-allowed disabled:opacity-45"
+            >
+              {copiedCa ? (
+                <RelicCheckIcon className="h-3 w-3" />
+              ) : (
+                <RelicCopyIcon className="h-3 w-3" />
+              )}
+              <span>{copiedCa ? 'Copied' : 'Copy'}</span>
+            </button>
+          </div>
         </div>
       </div>
 
@@ -155,30 +200,6 @@ export function RelicTokenSection() {
             </div>
           </div>
         </article>
-      </div>
-
-      {/* Anti-Scam Safety Strip */}
-      <div className="relative mt-5 overflow-hidden rounded-[22px] border border-[#dfd2c3] bg-gradient-to-r from-[#f6efe7] via-white to-[#f6efe7] px-6 py-4.5">
-        <div
-          className="pointer-events-none absolute inset-0 opacity-[0.04]"
-          style={{
-            backgroundImage: 'repeating-linear-gradient(-45deg, #593a29 0px, #593a29 1px, transparent 1px, transparent 10px)',
-          }}
-        />
-        <div className="relative z-10 flex items-start gap-3 sm:items-center">
-          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[11px] border border-[#e6ded4] bg-white">
-            <RelicScamAlertIcon className="h-4.5 w-4.5" />
-          </div>
-          <div>
-            <div className="text-[13.5px] font-semibold text-[#1c1714]">
-              No $RELIC token has launched yet. Beware of scams.
-            </div>
-            <p className="mt-0.5 text-[12.5px] text-[#6b5e54]">
-              Do not buy unverified contracts or click fake claim links. Any launch updates will only be shared via{' '}
-              <span className="font-mono-code font-semibold text-[#593a29]">userelic.xyz</span>.
-            </p>
-          </div>
-        </div>
       </div>
     </section>
   );
